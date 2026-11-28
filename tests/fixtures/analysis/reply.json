@@ -1,0 +1,44 @@
+{
+  "sections": {
+    "github": {
+      "items": [
+        {
+          "candidate_ids": ["github:11"],
+          "source_ids": ["github:11#1"],
+          "title": "本地日志解析工具",
+          "fact": "该工具可在本地解析日志并输出 JSON。",
+          "analysis": "结构化输出便于把日志接入后续排查流程。",
+          "audience": "需要批量处理日志的开发者",
+          "unconfirmed": null
+        }
+      ],
+      "empty_reason": null
+    },
+    "politics": {
+      "items": [
+        {
+          "candidate_ids": ["politics:warning-drill", "politics:shared-warning"],
+          "source_ids": ["politics:warning-drill#1", "politics:shared-warning#1"],
+          "title": "两座沿海城市宣布联合演练洪水预警",
+          "fact": "两地宣布联合预警演练，计划测试共享警报。",
+          "analysis": "联合演练可为跨辖区应急协调提供参考。",
+          "unconfirmed": "演练日期待公布。"
+        }
+      ],
+      "empty_reason": null
+    },
+    "technology": {
+      "items": [
+        {
+          "candidate_ids": ["technology:sensors"],
+          "source_ids": ["technology:sensors#1"],
+          "title": "实验室发布空气传感器校准数据",
+          "fact": "数据包括低成本空气传感器和参考仪器的配对读数。",
+          "analysis": "配对读数有助于比较不同校准方法。",
+          "unconfirmed": null
+        }
+      ],
+      "empty_reason": null
+    }
+  }
+}

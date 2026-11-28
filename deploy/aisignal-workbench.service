@@ -1,0 +1,28 @@
+[Unit]
+Description=AISignal authenticated workbench
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+
+[Service]
+Type=simple
+User=aisignal
+Group=aisignal-proxy
+UMask=0077
+WorkingDirectory=/opt/aisignal
+StateDirectory=aisignal
+StateDirectoryMode=0700
+RuntimeDirectory=aisignal-workbench
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ExecStart=/opt/aisignal/.venv/bin/python -m ai_signal workbench --mode public --host manage.example.org --db /var/lib/aisignal/brief/brief.sqlite3 --output /srv/aisignal-release/aisignal-public/index.html --auth-db /var/lib/aisignal/auth/auth.sqlite3 --totp-key-file /var/lib/aisignal/auth/totp.key --session-key-file /var/lib/aisignal/auth/session.key --socket /run/aisignal-workbench/workbench.sock
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# A single writable mount keeps rename atomic. The root-owned parent is 0755.
+ReadWritePaths=/srv/aisignal-release
+
+[Install]
+WantedBy=multi-user.target

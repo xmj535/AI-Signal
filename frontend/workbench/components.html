@@ -1,0 +1,85 @@
+{% macro icon(name, size="") -%}<svg class="ico {{ size }}" aria-hidden="true"><use href="#ic-{{ name }}"></use></svg>{%- endmacro %}
+{% macro chip(status, id=none, label=none) -%}
+  <span{% if id %} id="{{ id }}"{% endif %} class="status status-{{ status }}">{{ label or status_labels[status] }}</span>
+{%- endmacro %}
+{% macro page_head(title, subtitle) %}
+  <div class="page-head">
+    <div><p class="eyebrow">AISignal / 工作台</p><h1>{{ title }}</h1><p class="lead">{{ subtitle }}</p></div>
+    <button class="btn btn-primary" type="button" data-open-dialog="create-issue" aria-haspopup="dialog" aria-controls="create-issue">{{ icon("plus", "sm") }}新建期次</button>
+  </div>
+{% endmacro %}
+{% macro creation_model(id, default=none, calendar=false) %}
+  <fieldset id="{{ id }}" class="model-options creation-model"{% if calendar %} hidden disabled{% endif %}>
+    <legend class="sr-only">本次模型</legend>
+    <input type="hidden" name="displayed_default" value="{{ (default.model or '') if default else '' }}">
+    <p>本次模型 <strong data-creation-label>{{ default.label if default else '' }}</strong></p>
+    <p class="model-config-note" data-creation-problem{% if not default or not default.error %} hidden{% endif %}>
+      <span data-creation-error>{{ default.error if default and default.error else '' }}</span>
+      <a href="{{ url_for('deepseek_settings') }}">前往模型设置</a>
+    </p>
+  </fieldset>
+{% endmacro %}
+{% macro rows(issues, filter="all", search="", has_results=true) %}
+  <div class="list-card card"{% if not has_results %} hidden{% endif %}>
+    <div class="edition-grid table-head" aria-hidden="true"><span>期次</span><span>状态</span><span>当前阶段</span><span>方式</span><span>更新时间 / 发布时间</span><span></span></div>
+    {% for issue in issues %}
+      {% set bucket = issue_buckets.get(issue.status, "") %}
+      <a class="edition-grid edition-row" data-nav data-date="{{ issue.date }}" data-bucket="{{ bucket }}"
+         href="{{ url_for('detail', edition=issue.date, q=search or none) }}"
+         {% if (filter != "all" and bucket != filter) or search not in issue.date %}hidden{% endif %}>
+        <time class="date mono" datetime="{{ issue.date }}">{{ issue.date }}</time>
+        {{ chip(issue.status) }}
+        <span class="row-stage"><span class="row-mobile-label">阶段 · </span>{{ "正式发布" if issue.published_at or issue.stage == "publish" else stage_labels.get(issue.stage, "草稿校验" if bucket == "ready" else "—") }}</span>
+        <span class="row-origin"><span class="row-mobile-label">方式 · </span>{{ {"automatic": "自动", "manual": "手动"}.get(issue.initiated_by, "—") }}</span>
+        <span class="row-time mono">
+          {% if issue.published_at or issue.updated %}
+            <span class="row-mobile-label">{{ "发布于 " if issue.published_at else "更新于 " }}</span>
+            <time datetime="{{ issue.published_at or issue.updated }}">{{ display_time(issue.published_at or issue.updated, seconds=issue.published_at is not none) }}</time>
+          {% else %}—{% endif %}
+        </span>{{ icon("chevron", "sm row-arrow") }}
+      </a>
+    {% endfor %}
+  </div>
+{% endmacro %}
+{% macro dialog_head(id, title, focus_title=false) %}
+  <div class="dialog-head">
+    <h2 id="{{ id }}"{% if focus_title %} tabindex="-1" autofocus{% endif %}>{{ title }}</h2>
+    <button type="button" class="icon-button" data-close-dialog aria-label="关闭弹窗">{{ icon("cross") }}</button>
+  </div>
+{% endmacro %}
+{% macro cancel_dialog(autofocus=true) %}
+  <button type="button" class="btn btn-secondary" data-close-dialog{% if autofocus %} autofocus{% endif %}>取消</button>
+{% endmacro %}
+{% macro model_radios(id, legend, selected=none, inherit=false, exclude=none, form=none, settings=false) %}
+  {% set models = model_options.items() | list %}
+  {% set options = [("", "使用默认")] + models if inherit else models %}
+  <fieldset id="{{ id }}" class="model-options">
+    <legend>{{ legend }}</legend>
+    <div class="model-option-grid">
+      {% for value, name in options if value != exclude %}
+        <label class="model-option{{ ' can-lift' if settings }}">
+          {% if settings %}<span class="model-setting-icon">{{ icon("bolt" if loop.first else "spark") }}</span>{% endif %}
+          {% set option_id = id ~ '-' ~ loop.index %}
+          <input id="{{ option_id }}" type="radio" name="model" value="{{ value }}" aria-labelledby="{{ option_id }}-label"
+                 {% if value %}aria-describedby="{{ option_id }}-hint"{% endif %}{% if form %} form="{{ form }}"{% endif %}
+                 {% if not inherit %} required{% endif %}
+                 {% if value == selected %}checked{% endif %}>
+          <span><strong id="{{ option_id }}-label">{{ name }}</strong>
+            {% if value %}<small id="{{ option_id }}-hint">{{ value }}</small>{% if settings %}<span class="model-description">{{ "适合日常简报，响应更快。" if loop.first else "适合需要深入推理的复杂整理。" }}</span>{% endif %}{% endif %}
+          </span>
+        </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+{% endmacro %}
+{% macro action_model(id, default=none, form=none, calendar=false) %}
+  <fieldset id="{{ id }}" class="action-model model-options" data-action-model data-default-label="{{ default.label if default else '' }}"{% if calendar %} hidden disabled{% endif %}>
+    <legend class="sr-only">本次模型</legend>
+    <input type="hidden" name="displayed_default" value="{{ default.model or '' if default else '' }}"{% if form %} form="{{ form }}"{% endif %}>
+    <details>
+      <summary><span>本次模型 <strong data-action-model-label aria-live="polite">{{ default.label if default else '' }}</strong></span><span class="model-change"><span>更换</span><span>收起</span>{{ icon("down","xs") }}</span></summary>
+      {{ model_radios(id ~ '-options', '本次模型选择', selected='', inherit=true, form=form) }}
+    </details>
+    <p class="model-config-note" data-action-model-error{% if not default or not default.error %} hidden{% endif %}>{{ default.error if default and default.error else '' }}</p>
+  </fieldset>
+{% endmacro %}

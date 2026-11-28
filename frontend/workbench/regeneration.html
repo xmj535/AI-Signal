@@ -1,0 +1,41 @@
+{% from "components.html" import icon, dialog_head, cancel_dialog, action_model, model_radios %}
+{% macro regenerate_button() %}
+  <button id="regenerate-draft" class="btn btn-secondary" type="button" data-open-dialog="confirm-regeneration" aria-haspopup="dialog" aria-controls="confirm-regeneration">{{ icon("refresh", "sm") }}重新整理</button>
+{% endmacro %}
+{% macro regeneration_dialog(issue, search) %}
+  <dialog id="confirm-regeneration" aria-labelledby="regeneration-title" aria-describedby="regeneration-impact">
+    {{ dialog_head("regeneration-title", "重新整理 " ~ issue.date ~ " 期 v" ~ issue.version ~ "？") }}
+    <div class="dialog-body">
+      <p id="regeneration-impact">将复用原有候选，再次调用 AI 整理。只有新草稿通过校验才会增加版本。</p>
+      <p class="preview-note">上次使用 <strong>{{ model_options.get(issue.previous_model, issue.previous_model or "未知") }}</strong></p>
+      {{ action_model("regeneration-model", issue.default_model, form="regeneration-form") }}
+    </div>
+    <div class="dialog-actions">
+      {{ cancel_dialog() }}
+      <form id="regeneration-form" data-detail-submit method="post" action="{{ url_for('regenerate', edition=issue.date, q=search or none) }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="version" value="{{ issue.version }}">
+        <button class="btn btn-primary" type="submit">确认重新整理</button>
+      </form>
+    </div>
+  </dialog>
+{% endmacro %}
+
+{% macro switch_retry_dialog(issue, search) %}
+  <dialog id="confirm-model-switch" aria-labelledby="model-switch-title" aria-describedby="model-switch-impact">
+    {{ dialog_head("model-switch-title", "换模型重新整理") }}
+    <div class="dialog-body">
+      <p id="model-switch-impact">上次使用 {{ model_options.get(issue.previous_model, issue.previous_model) }}。更换模型会再次调用 AI，复用已有候选。</p>
+      {{ model_radios("switch-model", "本次模型", exclude=issue.previous_model, form="switch-model-form") }}
+    </div>
+    <div class="dialog-actions">
+      {{ cancel_dialog() }}
+      <form id="switch-model-form" data-detail-submit method="post" action="{{ url_for('retry', edition=issue.date, q=search or none) }}" data-require-model>
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="attempts" value="{{ issue.attempts|length }}">
+        <input type="hidden" name="switch_model" value="1">
+        <button class="btn btn-primary" type="submit">确认重新整理</button>
+      </form>
+    </div>
+  </dialog>
+{% endmacro %}

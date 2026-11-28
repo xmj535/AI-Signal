@@ -1,0 +1,40 @@
+{% from "components.html" import icon %}
+<div data-reading>
+  <nav class="tab-rail" aria-label="{{ '草稿栏目' if page == 'preview' else '已发布栏目' }}">
+    {% for group in content %}
+      <a href="#{{ group.key }}" data-chapter="{{ group.key }}"{% if loop.first %} class="active" aria-current="true"{% endif %}>{{ section_titles[group.key] }} <span>{{ group.entries|length }}</span></a>
+    {% endfor %}
+  </nav>
+  {% for group in content %}
+    <section id="{{ group.key }}" tabindex="-1" aria-labelledby="section-{{ group.key }}" data-scroll-anchor data-reading-section>
+      <div class="reading-intro"><h2 id="section-{{ group.key }}">{{ section_titles[group.key] }}</h2><span class="subtle">共 {{ group.entries|length }} 条</span></div>
+      {% if not group.entries %}
+        <div class="empty-state"><strong>{{ empty_labels.get(group.state.reason, "本期暂无条目") if group.state else "本期暂无条目" }}</strong>{{ group.state.detail if group.state and group.state.detail else "" }}</div>
+      {% endif %}
+      {% for item in group.entries %}
+        {% set entry_number = loop.index %}
+        <article id="entry-{{ group.key }}-{{ entry_number }}" class="story-card card" data-scroll-anchor>
+          <div class="story-top">
+            <span class="story-index mono">{{ "%02d"|format(entry_number) }} / {{ "%02d"|format(group.entries|length) }}</span>
+            {% if item.stars_count is not none %}<span class="stars-chip">新增 Stars +{{ item.stars_count }}</span>{% endif %}
+          </div>
+          <h3>{{ item.title }}</h3>
+          <dl>
+            {% for label, value in [("事实", item.fact), ("分析", item.analysis), ("待确认", item.unconfirmed), ("适用人群", item.audience)] if value %}
+              <div class="reading-row"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+            {% endfor %}
+          </dl>
+          <div class="source-line">
+            <span class="tiny-label">来源</span>
+            {% for source in item.sources %}
+              <span class="source-entry">
+                <a id="source-{{ group.key }}-{{ entry_number }}-{{ loop.index }}" href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ source.name }}{{ icon("external", "xs") }}</a>
+                {% if source.time %}<time datetime="{{ source.time }}">{{ display_time(source.time) }}</time>{% endif %}
+              </span>
+            {% endfor %}
+          </div>
+        </article>
+      {% endfor %}
+    </section>
+  {% endfor %}
+</div>

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#e3eae0">
+  <title>{{ "安全验证" if verify else "登录" }} · AISignal 工作台</title>
+  <link rel="icon" href="{{ brand_url('favicon.ico') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='auth.css') }}">
+  <script type="module" src="{{ url_for('static', filename='auth.js') }}"></script>
+</head>
+<body>
+  {% macro note(id, kind, message, path) -%}
+    <div class="{{ kind }}" id="{{ id }}" role="{{ 'status' if kind == 'as-session-note' else 'alert' }}" {% if not message %}hidden{% endif %}>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="{{ path }}"/></svg>
+      <span>{{ message or '' }}</span>
+    </div>
+  {%- endmacro %}
+  <section class="as-auth" id="as-auth" aria-labelledby="as-login-title" data-focus="{{ focus or '' }}">
+    <div class="as-ambient" aria-hidden="true">
+      {% include "login_ribbon.svg" %}<div class="as-ribbon-light"></div>
+    </div>
+    <div class="as-login-side">
+      <main class="as-form-wrap">
+        <header class="as-brand"><img alt="AISignal Workbench" src="{{ brand_url('aisignal-workbench.png') }}" width="706" height="175"></header>
+        <div class="as-welcome">
+          <h1 id="as-login-title">{{ '安全验证' if verify else '欢迎回来' }}</h1>
+          <p class="as-intro">{{ '输入验证器中的 6 位动态码' if verify else '登录 AISignal 工作台' }}</p>
+        </div>
+        {{ note('as-session-note', 'as-session-note', '会话已过期，请重新登录' if expired else '', 'M12 7v5l3 2') }}
+        <form class="as-form{{ ' as-verify-form' if verify }}" id="{{ 'as-verify-form' if verify else 'as-login-form' }}" action="{{ form_url }}" method="post">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          {% if verify %}
+            <div class="as-code-heading">
+              <span class="as-code-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8 3v5c0 5-3.2 8.2-8 10-4.8-1.8-8-5-8-10V6zm-3.5 9 2.3 2.3 4.7-4.7"/></svg></span>
+              <label for="as-code">验证器动态码</label>
+            </div>
+            <div class="as-code-wrap">
+              <div class="as-code-cells" aria-hidden="true">{% for _ in range(6) %}<span></span>{% endfor %}</div>
+              <input id="as-code" name="code" aria-describedby="as-code-error" aria-label="6 位验证器动态码" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" required autofocus {% if error %}aria-invalid="true"{% endif %}>
+            </div>
+            {{ note('as-code-error', 'as-error', error, 'M12 7v6m0 4h.01') }}
+          {% else %}
+            <div>
+              <div class="as-field"><div class="as-inputbox">
+                <svg aria-hidden="true" class="as-field-icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg>
+                <div class="as-field-content">
+                  <label for="as-user">账号</label>
+                  <input id="as-user" name="username" value="{{ username }}" aria-describedby="as-error" placeholder="输入账号" autocomplete="username" autocapitalize="none" spellcheck="false" required {% if focus == 'as-user' %}autofocus{% endif %} {% if invalid_account or (focus == 'as-user' and error) %}aria-invalid="true"{% endif %}>
+                </div>
+              </div></div>
+              <div class="as-field"><div class="as-inputbox">
+                <svg aria-hidden="true" class="as-field-icon" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14.5v2.5"/></svg>
+                <div class="as-field-content">
+                  <label for="as-password">密码</label>
+                  <input id="as-password" name="password" type="password" aria-describedby="as-error" autocomplete="current-password" placeholder="输入密码" required {% if focus == 'as-password' %}autofocus{% if error %} aria-invalid="true"{% endif %}{% endif %}>
+                </div>
+                <button class="as-eye" id="as-eye" type="button" aria-label="显示密码" aria-pressed="false" hidden>
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.7"/><path class="as-eye-slash" d="m4 4 16 16" hidden/></svg>
+                </button>
+              </div></div>
+            </div>
+            {{ note('as-error', 'as-error', error, 'M12 7v6m0 4h.01') }}
+          {% endif %}
+          <div class="as-form-actions">
+            <button class="as-submit" id="{{ 'as-verify' if verify else 'as-submit' }}" type="submit">
+              <i aria-hidden="true" class="as-spinner"></i><span aria-live="polite">{{ '验证并登录' if verify else '登录' }}</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+            </button>
+          </div>
+          {% if verify %}
+            <button class="as-return" id="as-back" type="submit" formnovalidate formaction="{{ url_for('back_to_login') }}">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>返回账号密码
+            </button>
+          {% endif %}
+        </form>
+      </main>
+    </div>
+  </section>
+</body>
+</html>

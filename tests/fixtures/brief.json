@@ -1,0 +1,115 @@
+{
+  "items": [
+    {
+      "section": "github",
+      "dedupe_key": "1000002",
+      "github_group": "ai",
+      "title": "vLLM：面向多模态服务的推理引擎",
+      "fact": "示例聚焦推理调度、缓存复用与多模态请求处理，说明高并发服务有哪些优化路径。",
+      "analysis": "适合部署模型推理服务的团队比较批处理策略、请求吞吐量和显存占用。",
+      "limitations": "收益取决于模型、硬件和请求长度分布，迁移前应在相同负载下测试延迟和稳定性。",
+      "background": "模型生成内容时会复用先前令牌的键值缓存。缓存的分配方式会影响同一张卡上能同时处理多少请求。",
+      "audience": "部署或评估大模型推理服务的开发者。",
+      "stars_count": 256,
+      "sources": [
+        {"name": "vLLM 仓库", "url": "https://github.com/vllm-project/vllm"}
+      ]
+    },
+    {
+      "section": "github",
+      "dedupe_key": "1000001",
+      "github_group": "system",
+      "title": "Ruff",
+      "fact": "一个用 Rust 编写的 Python 代码检查和格式化工具，可在本地或持续集成中运行。",
+      "analysis": "把检查和格式化配置集中到同一个工具，有助于减少团队维护多套规则的成本。",
+      "limitations": "迁移前应核对现有插件和规则是否都有对应设置，并在小范围内评估格式改动。",
+      "background": "团队通常在本地提交前和持续集成中运行相同的规则，以便更早发现问题。",
+      "audience": "维护 Python 项目或持续集成流水线的开发者。",
+      "stars_count": 128,
+      "sources": [
+        {"name": "Ruff 仓库", "url": "https://github.com/astral-sh/ruff"}
+      ]
+    },
+    {
+      "section": "github",
+      "dedupe_key": "1000003",
+      "github_group": "ai",
+      "in_latest": false,
+      "title": "TensorRT-LLM：探索低精度模型推理",
+      "fact": "示例关注低精度模型推理中的算子、显存访问和吞吐量优化。",
+      "analysis": "帮助推理工程师比较不同精度格式对部署成本和响应速度的影响。",
+      "limitations": "测试结果与 GPU 架构、精度配置和批量大小相关，还需同时评估输出质量。",
+      "background": "降低权重或激活值的表示精度可以减少访存量，但实际收益也取决于硬件是否支持相应算子。",
+      "audience": "关注 GPU 推理性能和模型部署的工程师。",
+      "stars_count": 94,
+      "sources": [
+        {"name": "TensorRT-LLM 仓库", "url": "https://github.com/NVIDIA/TensorRT-LLM"}
+      ]
+    },
+    {
+      "section": "politics",
+      "dedupe_key": "demo-coastal-flooding",
+      "title": "沿海城市启动跨境洪涝预警试点",
+      "fact": "与会城市同意共享水位和降雨观测数据，并计划联合演练预警信息的发布流程。",
+      "analysis": "共享上游观测能为下游应急部门争取准备时间。试点的效果取决于各地能否持续更新数据。",
+      "limitations": "各地传感器密度和数据质量不同，联合演练需要验证跨境消息能否及时到达应急部门。",
+      "unconfirmed": "演练日期、参与城市名单和预警阈值仍待公布。",
+      "background": "同一流域内的洪水可能跨越行政边界。上游较早获得的降雨和水位读数可作为下游预警的输入。",
+      "sources": [
+        {"name": "会议通报（示例）", "url": "https://example.org/?story=coastal-flooding&source=statement"},
+        {"name": "记者简报（示例）", "url": "https://example.org/?story=coastal-flooding&source=briefing"}
+      ]
+    },
+    {
+      "section": "politics",
+      "dedupe_key": "demo-chiplet-coordination",
+      "in_latest": false,
+      "title": "多方就芯粒互联测试开展合作",
+      "fact": "演示情境中，行业组织与研究机构计划为不同供应商的芯粒设计共用的互操作测试。",
+      "analysis": "共用测试方法有助于发现接口兼容问题，也为跨供应商采购提供参考。",
+      "limitations": "测试规范的发布并不等于量产器件已兼容，仍需关注参与范围和验证环境。",
+      "background": "先进封装可以把多个芯粒集成到一个封装内，接口标准承担芯粒间的数据和控制通信。",
+      "sources": [
+        {"name": "协作通报（示例）", "url": "https://example.org/?story=chiplet-coordination"}
+      ]
+    },
+    {
+      "section": "politics",
+      "dedupe_key": "demo-grid-planning",
+      "in_latest": false,
+      "title": "能源机构讨论数据中心负荷与电网规划",
+      "fact": "演示情境中，能源机构征集数据中心开发商对新增负荷预测和电网接入排期的意见。",
+      "analysis": "提前共享负荷和投运计划，可为变电设施扩容和供电安排留出准备时间。",
+      "limitations": "不同地区的接入政策、峰值负荷和可用容量差异较大，不能套用同一预测。",
+      "background": "数据中心既需要长期供电容量，也要满足高峰时段的负荷，项目选址与电网扩建因此相互影响。",
+      "sources": [
+        {"name": "征询公告（示例）", "url": "https://example.org/?story=grid-planning"}
+      ]
+    },
+    {
+      "section": "technology",
+      "dedupe_key": "demo-air-sensors",
+      "title": "研究团队开放空气传感器校准数据",
+      "fact": "样例数据集提供低成本空气传感器与参考仪器的同步读数，覆盖不同温度和湿度条件。",
+      "analysis": "研究者可以用同一批参考读数比较校准方法，也能检验一种方法换到不同环境后是否仍然可靠。",
+      "limitations": "样例数据的传感器型号和环境条件有限，评估时应留出独立场景做验证。",
+      "background": "低成本传感器的读数可能受湿度、温度和器件老化影响，与参考仪器同地点采样有助于估计误差。",
+      "sources": [
+        {"name": "数据发布说明（示例）", "url": "https://example.org/?story=air-sensors"}
+      ]
+    },
+    {
+      "section": "technology",
+      "dedupe_key": "demo-chip-packaging",
+      "in_latest": false,
+      "title": "研究团队比较 AI 芯片封装的散热表现",
+      "fact": "演示情境中，团队在相同功耗和环境温度下测试不同芯粒布局的热点分布。",
+      "analysis": "并列的测试结果有助于判断封装布局怎样影响芯片散热和持续性能。",
+      "limitations": "原型测试不包含完整的生产良率和长期可靠性数据，结果仍需用量产器件复验。",
+      "background": "芯粒间距离影响互联和散热，把高功耗模块排得更近可能缩短信号路径，也可能集中热量。",
+      "sources": [
+        {"name": "实验说明（示例）", "url": "https://example.org/?story=chip-packaging"}
+      ]
+    }
+  ]
+}

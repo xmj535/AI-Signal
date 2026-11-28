@@ -1,0 +1,40 @@
+{% from "components.html" import icon %}
+{% from "config_components.html" import config_head, config_pill %}
+<section class="card config-card" data-config-sources aria-labelledby="news-sources-heading">
+  {{ config_head("news-sources-heading", "globe", "新闻源", "RSS / Atom 订阅源", true) }}
+  {% for category, label in config_categories.items() %}
+  {% set items = sources|selectattr("category","equalto",category)|list %}
+  <section class="config-group" data-source-category="{{ category }}" aria-labelledby="source-group-{{ category }}">
+    <div class="config-group-head">
+      <h3 id="source-group-{{ category }}">{{ icon("globe" if category == "politics" else "bolt","sm") }}{{ label }}</h3>
+      <span class="config-count"><b>{{ items|selectattr("enabled")|list|length }}</b> / {{ items|length }} 已启用</span>
+    </div>
+    <div class="source-table" role="group" aria-label="{{ label }}新闻源">
+      <div class="source-row source-header" aria-hidden="true"><span>名称 / 订阅地址</span><span>状态</span><span>最近检查</span><span>操作</span></div>
+      {% for row in items %}
+      <div class="source-row" data-source-id="{{ row.id }}" data-source-name="{{ row.name }}" data-source-url="{{ row.url }}"
+           data-source-enabled="{{ row.enabled }}" data-revision="{{ row.revision }}"
+           data-edit-url="{{ url_for('save_news_source', source_id=row.id) }}"
+           data-test-url="{{ url_for('update_news_source', source_id=row.id, action='test') }}"
+           data-toggle-url="{{ url_for('update_news_source', source_id=row.id, action='toggle') }}"
+           data-remove-url="{{ url_for('update_news_source', source_id=row.id, action='remove') }}">
+        <div class="source-id"><span class="source-mark">{{ icon("globe","sm") }}</span>
+          <div><div class="source-name">{{ row.name }}</div><span class="source-url">{{ row.url }}</span></div>
+        </div>
+        <div class="source-state">{{ config_pill("已启用" if row.enabled else "已停用", "ok" if row.enabled else "") }}</div>
+        <div class="source-check" role="status">{{ config_pill(*feed_checks[row.last_check_status]) }}
+          {% if row.last_checked_at_utc %}<time datetime="{{ row.last_checked_at_utc }}">{{ display_time(row.last_checked_at_utc) }}</time>{% endif %}
+        </div>
+        <div class="source-actions">
+          <button class="config-action" type="button" data-config-act="edit">编辑<span class="sr-only"> {{ row.name }}</span></button>
+          <button class="config-action" type="button" data-config-act="test-feed">测试<span class="sr-only"> {{ row.name }}</span></button>
+          <button class="config-action" type="button" data-config-act="toggle">{{ "停用" if row.enabled else "启用" }}<span class="sr-only"> {{ row.name }}</span></button>
+          <button class="config-action danger" type="button" data-config-act="remove">移除<span class="sr-only"> {{ row.name }}</span></button>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <footer class="config-foot">{{ icon("info","sm") }}<p>每个栏目至少保留一个启用的新闻源。</p><p data-config-result role="status"></p></footer>
+</section>

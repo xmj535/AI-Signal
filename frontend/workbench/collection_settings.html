@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "config_components.html" import settings_dialogs %}
+{% block main %}
+<header class="page-head"><div><h1>采集设置</h1><p class="lead">管理新闻订阅及 GitHub 访问配置，更改在下次采集时生效。</p></div></header>
+<div class="config-stack" data-config-page data-csrf="{{ csrf_token() }}">
+  {% include "config_sources.html" %}
+  {% with service="github" %}{% include "config_credential.html" %}{% endwith %}
+  {{ settings_dialogs(sources=true) }}
+</div>
+{% endblock %}

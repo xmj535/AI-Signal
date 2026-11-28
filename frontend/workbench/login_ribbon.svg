@@ -1,0 +1,23 @@
+<svg aria-hidden="true" class="as-ribbon-art" focusable="false" preserveAspectRatio="xMidYMid slice" viewBox="0 0 1440 900" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="as-ribbon-base" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#e6ede4"></stop><stop offset=".47" stop-color="#f4f3eb"></stop><stop offset="1" stop-color="#c7d9ce"></stop></linearGradient>
+<linearGradient id="as-ribbon-sage" x1=".08" x2=".9" y1=".1" y2=".85"><stop stop-color="#f0f4e9"></stop><stop offset=".35" stop-color="#d4e2d4"></stop><stop offset=".7" stop-color="#a5c2ae"></stop><stop offset="1" stop-color="#d6e4d8"></stop></linearGradient>
+<linearGradient id="as-ribbon-milk" x1=".1" x2=".65" y1="0" y2="1"><stop stop-color="#fffcf3" stop-opacity=".96"></stop><stop offset=".5" stop-color="#e9eadb" stop-opacity=".88"></stop><stop offset="1" stop-color="#b9c9b4" stop-opacity=".74"></stop></linearGradient>
+<linearGradient id="as-ribbon-edge" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#ffffff" stop-opacity=".9"></stop><stop offset=".6" stop-color="#f7f9ed" stop-opacity=".55"></stop><stop offset="1" stop-color="#718f7b" stop-opacity=".15"></stop></linearGradient>
+<radialGradient id="as-ribbon-glow"><stop stop-color="#fffdf4" stop-opacity=".85"></stop><stop offset="1" stop-color="#fffdf4" stop-opacity="0"></stop></radialGradient>
+<filter height="140%" id="as-ribbon-soft" width="140%" x="-20%" y="-20%"><feGaussianBlur stdDeviation="13"></feGaussianBlur></filter>
+</defs>
+<rect fill="url(#as-ribbon-base)" height="900" width="1440"></rect>
+<g class="as-ribbon-back">
+<path d="M-160 145 C180 80 301 90 470 223 S808 468 1114 264 S1455 -34 1600 43 L1600 -160 L-160 -160Z" fill="url(#as-ribbon-milk)" opacity=".88"></path>
+<path d="M-160 149 C180 84 301 94 470 227 S808 472 1114 268 S1455 -30 1600 47" fill="none" filter="url(#as-ribbon-soft)" opacity=".13" stroke="#779982" stroke-width="17"></path>
+<path d="M-160 145 C180 80 301 90 470 223 S808 468 1114 264 S1455 -34 1600 43" fill="none" stroke="url(#as-ribbon-edge)" stroke-width="2.5"></path>
+</g>
+<g class="as-ribbon-front">
+<path d="M-160 422 C127 265 269 469 412 649 C555 829 724 838 947 667 C1170 496 1317 428 1600 559 L1600 1080 L-160 1080Z" fill="url(#as-ribbon-sage)"></path>
+<path d="M-160 422 C127 265 269 469 412 649 C555 829 724 838 947 667 C1170 496 1317 428 1600 559" fill="none" stroke="url(#as-ribbon-edge)" stroke-width="3"></path>
+<path d="M-160 642 C66 486 236 576 378 751 S710 960 985 796 S1364 566 1600 740 L1600 1080 L-160 1080Z" fill="url(#as-ribbon-milk)" opacity=".8"></path>
+<path d="M-160 642 C66 486 236 576 378 751 S710 960 985 796 S1364 566 1600 740" fill="none" stroke="#fffef5" stroke-opacity=".76" stroke-width="2"></path>
+</g>
+<ellipse class="as-ribbon-glint" cx="1130" cy="380" fill="url(#as-ribbon-glow)" rx="455" ry="340"></ellipse>
+</svg>

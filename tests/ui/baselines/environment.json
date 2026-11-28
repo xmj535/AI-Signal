@@ -1,0 +1,15 @@
+{
+  "system": "Windows",
+  "os_version": "10.0.26300",
+  "browser": "158.0.8127.37",
+  "playwright": "1.60.0",
+  "chromium_args": [
+    "--disable-partial-raster"
+  ],
+  "fonts": [
+    "MicrosoftYaHei",
+    "MicrosoftYaHei-Bold",
+    "SegoeUI",
+    "SegoeUI-Bold"
+  ]
+}

@@ -1,0 +1,1 @@
+"""AI-Signal daily brief."""

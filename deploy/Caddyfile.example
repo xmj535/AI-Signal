@@ -1,0 +1,16 @@
+# Merge the management block into the existing Caddyfile.
+# Preserve the site's existing public brief block and storage.
+brief.example.org {
+	root * /srv/aisignal-public
+	file_server
+}
+
+manage.example.org {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy unix//run/aisignal-workbench/workbench.sock {
+		header_up Host {host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto https
+		header_up -Forwarded
+	}
+}

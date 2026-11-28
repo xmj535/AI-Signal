@@ -1,0 +1,35 @@
+{% from "components.html" import icon, dialog_head, cancel_dialog, creation_model %}
+<dialog id="create-issue" class="create-dialog" aria-labelledby="create-title"
+        data-dates-url="{{ url_for('calendar_dates') }}">
+  {{ dialog_head("create-title", "新建制作期次", true) }}
+  <form method="post" action="{{ url_for('start', q=search or none) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" id="newDate" name="date">
+    <div class="dialog-body create-body">
+      <section class="calendar-panel" aria-labelledby="calendarMonthLabel">
+        <div class="calendar-top">
+          <h3 class="calendar-month" id="calendarMonthLabel" aria-live="polite"></h3>
+          <div class="calendar-nav">
+            <button class="nav-previous" id="calendarPrev" type="button" data-calendar="prev" aria-label="上个月">{{ icon("chevron", "sm") }}</button>
+            <button id="calendarNext" type="button" data-calendar="next" aria-label="下个月">{{ icon("chevron", "sm") }}</button>
+            <button class="calendar-today" type="button" data-calendar="today">今天</button>
+          </div>
+        </div>
+        <table class="calendar-grid" id="calendarGrid" role="grid" aria-labelledby="calendarMonthLabel"></table>
+        <div class="calendar-legend"><span><i></i>已有期次</span><span><i class="legend-disabled"></i>不可选</span></div>
+      </section>
+      <section class="create-selection" aria-live="polite" aria-atomic="true">
+        <div class="create-selection-heading">
+          <h3 id="newDateDisplay"></h3>
+          <p id="newDateMeta"></p>
+        </div>
+        <p class="date-window"><strong>采集窗口（北京时间）</strong>
+          <time id="windowStart"></time> <span>至 <time id="windowEnd"></time></span>
+        </p>
+        <p id="createReason" hidden></p>
+      </section>
+      {{ creation_model("create-model", calendar=true) }}
+    </div>
+    <div class="dialog-actions">{{ cancel_dialog(false) }}<button type="submit" class="btn btn-primary" id="createSubmit" disabled>开始制作</button></div>
+  </form>
+</dialog>

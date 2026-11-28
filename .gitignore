@@ -1,0 +1,15 @@
+# Local credentials
+credentials/
+.env
+.env.*
+!.env.example
+
+# Runtime state and generated pages
+/var/
+/dist/
+
+# Python environment and generated metadata
+/.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f6f8f7">
+  <title>{{ page_title|default("操作提示") }} · AISignal 工作台</title>
+  <link rel="icon" href="{{ brand_url('favicon.ico') }}" type="image/x-icon" sizes="16x16 32x32 48x48">
+  {% for size in (16, 32, 48) %}
+    <link rel="icon" href="{{ brand_url('favicon-' ~ size ~ '.png') }}" type="image/png" sizes="{{ size }}x{{ size }}">
+  {% endfor %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='workbench.css') }}">
+  <script src="{{ url_for('static', filename='workbench.js') }}" type="module"></script>
+</head>
+<body>
+  {% from "components.html" import icon %}
+  {% include "icons.html" %}
+  <a id="skip-main" class="skip" href="#main">跳到主要内容</a>
+  <div class="app-shell" id="shell"{% if workbench_auth %} data-workbench-auth="{{ url_for('auth_session') }}"{% endif %}>
+    <aside class="sidebar" id="sidebar" aria-label="主导航">
+      <div class="sidebar-head">
+        <a href="{{ url_for('index') }}" class="logo-lockup" data-nav aria-label="AISignal 工作概览">
+          <img class="logo-wide" src="{{ brand_url('aisignal-workbench.png') }}" alt="" width="706" height="175">
+          <img class="logo-icon" src="{{ brand_url('aisignal-icon.png') }}" alt="" width="198" height="169">
+        </a>
+        <button class="icon-button" id="collapseBtn" type="button" aria-label="折叠侧边栏" aria-expanded="true" aria-controls="sidebar" title="折叠侧边栏">{{ icon("fold") }}</button>
+      </div>
+      <nav class="sidebar-body" aria-label="工作台页面">
+        {% set active = (selected if selected in ("ready", "published") else "all") if page == "list" else page %}
+        {% for caption, links in [
+            ("工作空间", [("overview", "工作概览", "grid"), ("all", "全部期次", "list"), ("collection", "采集设置", "globe"), ("settings", "模型设置", "spark"), ("schedule", "定时发布", "clock")]),
+            ("快捷筛选", [("ready", "待审草稿", "file"), ("published", "已发布期次", "archive")])
+        ] %}
+          <div class="nav-group"><div class="group-label">{{ caption }}</div>
+            {% for key, name, symbol in links %}
+              <a class="nav-link{{ ' active' if active == key }}" data-nav data-nav-key="{{ key }}"
+                 href="{{ url_for('index') if key == 'overview' else url_for('collection_settings') if key == 'collection' else url_for('deepseek_settings') if key == 'settings' else url_for('schedule_settings') if key == 'schedule' else url_for('issues', status=key if key != 'all' else none, q=search or none) }}"
+                 {% if active == key %}aria-current="page"{% endif %} aria-label="{{ name }}" title="{{ name }}">
+                {{ icon(symbol) }}<span>{{ name }}</span>{% if key in counts %}<b class="nav-count">{{ counts[key] }}</b>{% endif %}
+              </a>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      </nav>
+      <div class="sidebar-foot">
+        {% if workbench_auth %}
+          <form class="sidebar-foot-content" method="post" action="{{ url_for('logout') }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button type="submit" class="workbench-logout" aria-label="退出登录" title="退出登录">
+              <svg class="ico sm" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H5v16h5m4-12 4 4-4 4m-6-4h10"/></svg><span>退出登录</span>
+            </button>
+          </form>
+        {% else %}
+          <div class="sidebar-foot-content"><span class="foot-circle"></span><span>本地工作台</span></div>
+        {% endif %}
+      </div>
+    </aside>
+    <div class="overlay" id="mobileOverlay" aria-hidden="true"></div>
+    <div class="content-shell">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <button class="icon-button mobile-menu" id="menuBtn" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="sidebar">{{ icon("menu") }}</button>
+          <span>工作台</span>{{ icon("chevron", "xs") }}<strong id="breadcrumbCurrent">{{ page_title|default("操作提示") }}</strong>
+        </div>
+        <div class="top-actions"><span class="demo-indicator">{{ '工作台' if workbench_auth else '本地工作台' }}</span></div>
+      </header>
+      <main id="main" class="main" tabindex="-1">
+        <div class="page-stage"><div class="page-layer" data-page="{{ page|default('message') }}">
+          {% block main %}{% endblock %}
+        </div></div>
+      </main>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status" hidden>{{ icon("check-circle", "sm") }}<span></span></div>
+</body>
+</html>

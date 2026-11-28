@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "components.html" import icon, chip, dialog_head, cancel_dialog with context %}
+{% from "regeneration.html" import regenerate_button, regeneration_dialog %}
+{% block main %}
+  {% set published_brief = page == "published-brief" %}
+  {% set archived_draft = not published_brief and (issue.status == "published" or previous_draft) %}
+  <div class="preview-shell">
+    <a class="back-link" data-nav href="{{ url_for('detail', edition=issue.date, q=search or none) }}">{{ icon("back", "sm") }}返回期次详情</a>
+    <div class="preview-header">
+      <div>
+        <p class="eyebrow">{{ "已发布简报" if published_brief else "上一次已校验草稿" if previous_draft else "草稿存档" if archived_draft else "待审草稿" }} · {{ issue.date }}</p>
+        <div class="detail-title-line">
+          <h1>简报内容</h1>{% if issue.version %}<span class="version">v{{ preview_version or issue.version }}</span>{% endif %}
+          {% if archived_draft %}<span class="status status-missing">只读</span>{% else %}{{ chip(issue.status) }}{% endif %}
+        </div>
+        <p class="preview-sub">{{ window_text(issue.window) }}</p>
+        {% if published_brief %}<p class="preview-sub">原发布时间 <time datetime="{{ issue.published_at }}">{{ display_time(issue.published_at, seconds=true) }}</time>（北京时间）</p>{% endif %}
+      </div>
+      {% if can_publish or can_regenerate %}
+        <div class="detail-actions">
+          {% if can_regenerate %}{{ regenerate_button() }}{% endif %}
+          {% if can_publish %}
+            <button class="btn btn-primary" type="button" data-open-dialog="confirm-publication"
+                    aria-haspopup="dialog" aria-controls="confirm-publication">{{ icon("check-circle", "sm") }}确认发布</button>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+    {% if can_regenerate %}{{ regeneration_dialog(issue, search) }}{% endif %}
+    {% if can_publish %}
+      <dialog id="confirm-publication" aria-labelledby="publication-confirm-title" aria-describedby="publication-impact">
+        {{ dialog_head("publication-confirm-title", "确认发布 " ~ issue.date ~ " 期 v" ~ issue.version ~ "？") }}
+        <div class="dialog-body">
+          <p id="publication-impact">正式发布后，公开阅读端首页将切换为本期简报，上一期仍可在往期入口阅读。</p>
+          <p class="preview-note">工作台将发布本次确认的草稿版本。若版本已过期，请重新预览后确认。</p>
+        </div>
+        <div class="dialog-actions">
+          {{ cancel_dialog() }}
+          <form method="post" action="{{ url_for('confirm_publication', edition=issue.date, q=search or none) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="version" value="{{ issue.version }}">
+            <button class="btn btn-primary" type="submit">确认发布</button>
+          </form>
+        </div>
+      </dialog>
+    {% endif %}
+    {% include "content.html" %}
+  </div>
+{% endblock %}

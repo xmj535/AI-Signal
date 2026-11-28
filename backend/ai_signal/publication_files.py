@@ -1,0 +1,183 @@
+import os
+import re
+import shutil
+import sqlite3
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .brief import SECTIONS, Window, utc_text
+from .storage import hold_snapshot_actions, read_section_status
+
+
+PAGE_META = re.compile(r'<meta name="(ai-signal-edition|ai-signal-published-at)" content="([^"]+)">')
+SCHEDULE_META = re.compile(r'<meta name="ai-signal-scheduled-token" content="([^"]*)">')
+SNAPSHOT_FILES = {"index.html", "ai_signal.sqlite3"}
+BACKUP_LIMIT = 7
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
+
+@dataclass(frozen=True)
+class PageMarker:
+    edition_date: str
+    published_at: str
+    scheduled_token: str | None = field(default=None, compare=False)
+
+    def matches_artifact(self, other: "PageMarker") -> bool:
+        return self == other and self.scheduled_token == other.scheduled_token
+
+
+class PublicationBusy(ValueError):
+    """Another process holds a lock for the database or public output."""
+
+
+@contextmanager
+def publication_lock(path: Path):
+    """The OS releases the lock when a process exits, including on interruption."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as stream:
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise PublicationBusy("同一数据库或页面已有发布任务在运行") from error
+        yield
+
+
+def publication_paths(db_path: Path, output: Path) -> tuple[Path, Path, Path]:
+    db_path, output = db_path.resolve(), output.resolve()
+    demo_dbs = {(Path("var") / name).resolve() for name in ("ai_signal.sqlite3", "phase1-demo.sqlite3")}
+    if db_path == output or db_path.is_relative_to(output.parent) or db_path in demo_dbs:
+        raise ValueError("正式数据库必须独立，且位于公开目录之外")
+    if output.is_relative_to(db_path.parent / "credentials") or output.is_relative_to(Path("dist").resolve()):
+        raise ValueError("正式输出必须与演示和凭据目录分开")
+    staging = output.parent.with_name(f".{output.parent.name}-staging")
+    return db_path, output, staging
+
+
+@contextmanager
+def publication_locks(db_path: Path, output: Path, staging: Path):
+    staging.mkdir(mode=0o700, parents=True, exist_ok=True)
+    output_lock = staging / f".{output.name}.publish.lock"
+    db_lock = db_path.with_name(f".{db_path.name}.publish.lock")
+    with publication_lock(output_lock), publication_lock(db_lock):
+        yield
+
+
+def page_marker(page: str) -> PageMarker:
+    pairs = PAGE_META.findall(page)
+    fields = dict(pairs)
+    if len(pairs) != 2 or len(fields) != 2 or not page.rstrip().endswith("</body></html>"):
+        raise ValueError("正式页面缺少完整的期次或发布时间标记")
+    edition = fields["ai-signal-edition"]
+    published = fields["ai-signal-published-at"]
+    tokens = SCHEDULE_META.findall(page)
+    if tokens and (len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{32}", tokens[0])):
+        raise ValueError("正式页面的定时来源标记无效")
+    try:
+        day = date.fromisoformat(edition)
+        timestamp = datetime.fromisoformat(published)
+        if (day.isoformat() == edition and timestamp.utcoffset() is not None
+                and utc_text(timestamp) == published and timestamp >= Window.for_date(day).end):
+            return PageMarker(edition, published, tokens[0] if tokens else None)
+    except (ValueError, OverflowError):
+        pass
+    raise ValueError("正式页面的期次或发布时间标记无效")
+
+
+def read_marker(path: Path) -> PageMarker | None:
+    try:
+        page = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    return page_marker(page)
+
+
+def checked_page_marker(db: sqlite3.Connection, output: Path) -> tuple[PageMarker | None, str | None]:
+    """Validate the homepage against its prepared edition without recording publication."""
+    marker = read_marker(output)
+    if marker is None:
+        return None, None
+    row = db.execute(
+        "SELECT published_at_utc FROM editions WHERE edition_date = ?", (marker.edition_date,)
+    ).fetchone()
+    if row is None or read_section_status(db, marker.edition_date).keys() != SECTIONS.keys():
+        raise ValueError("正式首页找不到对应的 SQLite 准备稿")
+    recorded = row["published_at_utc"]
+    if recorded is not None and recorded != marker.published_at:
+        raise ValueError("首页与数据库发布时间不一致，请核对备份")
+    return marker, recorded
+
+
+def verify_snapshot(directory: Path) -> PageMarker:
+    marker = read_marker(directory / "index.html")
+    if marker is None:
+        raise ValueError("备份缺少首页")
+    db_path = directory / "ai_signal.sqlite3"
+    with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or db.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall():
+            raise ValueError("备份数据库完整性校验失败")
+        latest = db.execute(
+            """SELECT edition_date, published_at_utc FROM editions
+               WHERE published_at_utc IS NOT NULL ORDER BY edition_date DESC LIMIT 1"""
+        ).fetchone()
+        if latest != (marker.edition_date, marker.published_at):
+            raise ValueError("备份数据库与首页的期次或发布时间不一致")
+    return marker
+
+
+def trim_snapshots(root: Path) -> None:
+    completed = []
+    for directory in sorted(root.iterdir()):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", directory.name) or not directory.is_dir():
+            continue
+        if directory.resolve().parent != root.resolve() or directory.is_symlink():
+            continue
+        entries = list(directory.iterdir())
+        if {path.name for path in entries} != SNAPSHOT_FILES:
+            continue
+        if any(path.is_symlink() or not path.is_file() for path in entries):
+            continue
+        try:
+            marker = verify_snapshot(directory)
+        except (OSError, ValueError, sqlite3.Error):
+            continue
+        if marker.edition_date == directory.name:
+            completed.append(directory)
+    for expired in completed[:-BACKUP_LIMIT]:
+        for filename in SNAPSHOT_FILES:
+            (expired / filename).unlink()
+        expired.rmdir()
+
+
+def backup_published(db: sqlite3.Connection, output: Path, root: Path, marker: PageMarker) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    snapshot = root / marker.edition_date
+    if snapshot.exists():
+        if not marker.matches_artifact(verify_snapshot(snapshot)):
+            raise ValueError("现有备份的期次或发布时间与正式首页不一致")
+    else:
+        with TemporaryDirectory(prefix=".pending-", dir=root) as temporary:
+            staged = Path(temporary) / "snapshot"
+            staged.mkdir()
+            shutil.copyfile(output, staged / "index.html")
+            with closing(sqlite3.connect(staged / "ai_signal.sqlite3")) as target:
+                db.backup(target)
+                with target:
+                    hold_snapshot_actions(target)
+            if not marker.matches_artifact(verify_snapshot(staged)):
+                raise ValueError("备份校验结果与正式首页不一致")
+            staged.rename(snapshot)
+    trim_snapshots(root)
+    return snapshot

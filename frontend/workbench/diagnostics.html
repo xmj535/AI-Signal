@@ -1,0 +1,46 @@
+{% macro token_value(diagnostics, attempt, field) -%}
+  {%- if attempt and attempt.status == "reused" -%}
+    —
+  {%- elif attempt and attempt.request_usage is defined -%}
+    {%- set value = attempt.request_usage.totals[field] -%}
+    {{- value if value is not none else "待确认" -}}
+    {%- if value is not none and field in attempt.request_usage.incomplete -%}（部分待确认）{%- endif -%}
+  {%- else -%}
+    {{- (diagnostics.get("usage") or {}).get(field, "未返回" if "usage" in diagnostics else "未知") -}}
+  {%- endif -%}
+{%- endmacro %}
+{% macro total_tokens(diagnostics, attempt=none) -%}
+  {{- token_value(diagnostics, attempt, "total_tokens") -}}
+{%- endmacro %}
+{% macro validation_diagnostic(record) %}
+  {% if "validation_check" in record %}
+    <p class="attempt-diagnostic">
+      {% if "validation_reason" in record -%}
+        {% if "validation_section" in record %}{{ sections[record.validation_section] }} · {% endif -%}
+        {% if "validation_item" in record %}第 {{ record.validation_item }} 条 · {% endif -%}
+        {{ validation_reasons[record.validation_reason] }}
+      {%- else -%}
+        {{ validation_labels[record.validation_check] }}{% if "validation_section" in record %} · {{ sections[record.validation_section] }}{% endif %}
+      {%- endif %}
+      {% if "validation_field" in record %} <code>{{ record.validation_field }}</code>{% endif %}
+      {% if "validation_count" in record %}（{{ record.validation_count }} 条）{% endif %}
+    </p>
+  {% endif %}
+{% endmacro %}
+{% macro trim_notes(record) %}
+  {% for key, counts in record.get("trimmed_sections", {}).items() %}
+    <p class="attempt-diagnostic">{{ sections[key] }}原有 {{ counts.original }} 条，全部校验后保留前 {{ counts.kept }} 条。</p>
+  {% endfor %}
+{% endmacro %}
+{% macro analysis_stats(record, attempt) %}
+  <dl class="small-dl">
+    {% if record.get("verification_only") %}<dt>动作</dt><dd>产物复核</dd>{% endif %}
+    <dt>模型请求次数</dt><dd>{{ 0 if attempt.status == "reused" else attempt.request_usage.count if attempt.request_usage is defined else record.get("attempts", "未知") }}</dd>
+    <dt>总 Token</dt><dd>{{ total_tokens(record, attempt) }}</dd>
+    {% for key, name in {"prompt_tokens": "输入 Token", "completion_tokens": "输出 Token",
+                        "prompt_cache_hit_tokens": "缓存命中 Token", "prompt_cache_miss_tokens": "缓存未命中 Token"}.items() %}
+      <dt>{{ name }}</dt><dd>{{ token_value(record, attempt, key) }}</dd>
+    {% endfor %}
+    <dt>DeepSeek 停止原因</dt><dd>{{ finish_labels.get(record.get("finish_reason"), "未知") }}</dd>
+  </dl>
+{% endmacro %}

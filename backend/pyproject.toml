@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-signal"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "Jinja2==3.1.6",
+    "feedparser==6.0.12",
+    "httpx==0.28.1",
+    "pywin32>=308; sys_platform == 'win32'",
+    "cryptography>=44; sys_platform != 'win32'",
+    "tzdata==2026.6; sys_platform == 'win32'",
+]
+
+[tool.setuptools.packages.find]
+include = ["ai_signal"]
+
+[project.optional-dependencies]
+workbench = ["Flask>=3.1,<4", "argon2-cffi>=25,<26", "PyOTP>=2.9,<3", "cryptography>=44", "Waitress>=3.0.2,<4"]

@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% from "components.html" import icon, chip, dialog_head with context %}
+{% macro time_value(value, fallback="尚未开始", seconds=false) -%}
+  {% if value %}<time class="mono" datetime="{{ value }}">{{ display_time(value, seconds=seconds) }}</time>{% else %}{{ fallback }}{% endif %}
+{%- endmacro %}
+{% macro run_status(status) -%}
+  {% set tone, label = schedule_status(status) %}{{ chip(tone, label=label) }}
+{%- endmacro %}
+{% block main %}
+  <header class="page-head"><div><h1>定时发布</h1><p class="lead">设置每日制作时间，校验通过后自动发布简报。</p></div><span class="subtle">北京时间 · UTC+8</span></header>
+  {% for notice in get_flashed_messages() %}<p class="settings-saved" role="status">{{ notice }}</p>{% endfor %}
+  <div class="schedule-layout">
+    <section class="schedule-plan-section" aria-labelledby="schedule-plan-heading">
+      <form class="card schedule-plan" method="post" action="{{ url_for('schedule_settings') }}" data-schedule-plan data-preview-url="{{ url_for('schedule_preview') }}" data-saved-time="{{ plan.local_time }}" data-saved-enabled="{{ 1 if plan.enabled else 0 }}">
+        <div class="schedule-plan-body">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <div class="schedule-card-heading">
+          <h2 id="schedule-plan-heading" class="schedule-plan-title"><span class="schedule-head-icon">{{ icon("calendar", "sm") }}</span>每日计划</h2>
+          {{ chip("success" if plan.enabled else "missing", label="已启用" if plan.enabled else "已停用") }}
+        </div>
+        <div class="schedule-plan-line">
+          <div><strong>自动制作与发布</strong><p class="schedule-note">启用后，每天按指定时间开始制作。</p></div>
+          <label class="schedule-toggle" for="schedule-enabled">
+            <span>启用</span><input type="checkbox" name="enabled" id="schedule-enabled" value="1" aria-label="启用每日计划"{% if enabled %} checked{% endif %}>
+          </label>
+        </div>
+        {% if error %}<div class="alert" role="alert" id="schedule-error">{{ icon("alert") }}<p>{{ error }}</p></div>{% endif %}
+        <div class="schedule-plan-line schedule-controls">
+          <div><strong>每日开始制作</strong><p class="schedule-note">24 小时制 · 北京时间</p></div>
+          <fieldset class="schedule-time" aria-describedby="schedule-time-help{% if error %} schedule-error{% endif %}">
+            <legend class="sr-only">每日开始制作 · 北京时间</legend>
+            <div class="schedule-time-field">
+              {% for field, label, value, pattern in (("hour", "小时", hour, "[01]?[0-9]|2[0-3]"), ("minute", "分钟", minute, "[0-5]?[0-9]")) %}
+                {% if not loop.first %}<span aria-hidden="true">:</span>{% endif %}
+                <label class="sr-only" for="schedule-{{ field }}">{{ label }}</label>
+                <input class="mono" id="schedule-{{ field }}" type="text" name="{{ field }}" value="{{ value }}"
+                       inputmode="numeric" pattern="{{ pattern }}" required
+                       aria-describedby="schedule-time-invalid{% if error %} schedule-error{% endif %}"
+                       {% if error %}aria-invalid="true"{% if loop.first %} autofocus{% endif %}{% endif %}>
+              {% endfor %}
+              <button class="icon-button schedule-clock" type="button" data-time-toggle aria-label="选择开始时间"
+                      aria-expanded="false" aria-controls="schedule-time-panel" hidden><svg class="ico sm schedule-input-dial" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"/><path data-hour-hand d="M12 12V8"/><path data-minute-hand d="M12 12V6"/>
+                      </svg></button>
+            </div>
+            <div class="schedule-time-panel" id="schedule-time-panel" hidden>
+              <div class="schedule-time-options">
+                {% for field, label, maximum in (("hour", "小时", 23), ("minute", "分钟", 59)) %}
+                  <div>
+                    <span id="schedule-options-{{ field }}">{{ label }}</span>
+                    <div class="schedule-time-list" role="listbox" aria-labelledby="schedule-options-{{ field }}" data-time-list="{{ field }}">
+                      {% for value in range(maximum + 1) %}
+                        <button class="mono" type="button" role="option" aria-selected="false" tabindex="-1"
+                                data-value="{{ value }}">{{ "%02d"|format(value) }}</button>
+                      {% endfor %}
+                    </div>
+                  </div>
+                {% endfor %}
+              </div>
+              <div class="schedule-time-footer"><button class="btn btn-quiet" type="button" data-time-preset>使用 08:15</button></div>
+            </div>
+          </fieldset>
+        </div>
+        <p class="schedule-note schedule-time-error" id="schedule-time-invalid">小时请输入 0–23，分钟请输入 0–59，各用 1–2 位半角数字。</p>
+        <div class="schedule-rule" id="schedule-time-help">{{ icon("alert", "xs") }}<div><strong>期次规则</strong><p class="schedule-note">08:00 前触发对应前一期，08:00 起对应当天期次。草稿校验通过后自动发布。</p></div></div>
+        </div>
+        <div class="schedule-plan-foot">
+          <p class="schedule-note" role="status" data-plan-feedback></p>
+          <div class="model-action-buttons">
+            <button class="btn btn-secondary" type="button" data-plan-reset hidden>恢复设置</button>
+            <button class="btn btn-primary" type="submit">保存设置</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section class="card schedule-next" aria-labelledby="schedule-next-heading">
+      <div class="schedule-plan-body">
+        <div class="schedule-card-heading">
+          <h2 id="schedule-next-heading" class="schedule-plan-title"><span class="schedule-head-icon">{{ icon("clock", "sm") }}</span>下次触发</h2>
+          <span data-next-saved>{{ chip("success" if next_run else "missing", label="已安排" if next_run else "已停用") }}</span>
+          <span data-next-draft hidden>{{ chip("ready_for_review", label="待保存") }}</span>
+        </div>
+        {% set next_display = display_time(next_run).split() if next_run else [] %}
+        <div class="schedule-next-clock">
+          <svg class="schedule-dial" aria-hidden="true" viewBox="0 0 56 56">
+            <circle cx="28" cy="28" r="27"/><circle cx="28" cy="28" r="19"/>
+            <path d="M28 11v4m0 26v4M11 28h4m26 0h4"/>
+            {% set parts = plan.local_time.split(':') %}
+            <path data-preview-hour d="M28 28V19" transform="rotate({{ (parts[0]|int % 12) * 30 + parts[1]|int / 2 }} 28 28)"/>
+            <path data-preview-minute d="M28 28V15" transform="rotate({{ parts[1]|int * 6 }} 28 28)"/>
+            <circle cx="28" cy="28" r="1.5"/>
+          </svg>
+          <div data-next-saved><span class="subtle">已保存计划</span>
+            {% if next_run %}<time datetime="{{ next_run }}"><strong class="mono">{{ next_display[1] }}</strong><span>{{ next_display[0] }}</span></time>
+            {% else %}<strong class="schedule-next-disabled">计划已关闭</strong>{% endif %}
+          </div>
+          <div data-next-draft role="status" hidden>
+            <span class="subtle" data-preview-label></span>
+            <strong class="schedule-preview-time mono" data-preview-time></strong>
+            <span class="subtle" data-preview-date></span>
+          </div>
+        </div>
+        <dl class="schedule-facts schedule-plan-facts" data-next-saved>
+          <div><dt>计划时间</dt><dd class="mono">每日 {{ plan.local_time }}</dd></div>
+          <div><dt>下次触发（北京时间）</dt><dd>{{ time_value(next_run, "计划已关闭") }}</dd></div>
+          <div><dt>对应期次</dt><dd>{% if next_edition %}<time class="mono" datetime="{{ next_edition }}">{{ next_edition }}</time>{% else %}—{% endif %}</dd></div>
+        </dl>
+        <dl class="schedule-facts schedule-plan-facts-layout" data-next-draft hidden>
+          <div><dt>拟定时间</dt><dd class="mono" data-preview-planned></dd></div>
+          <div><dt>对应期次</dt><dd class="mono" data-preview-edition>—</dd></div>
+        </dl>
+      </div>
+      <div class="schedule-flow">
+        <strong>自动执行流程</strong>
+        <ol>
+          {% for name, label in (("archive","采集筛选"),("spark","AI 整理"),("shield","草稿校验"),("rocket","自动发布")) %}
+            <li><span class="schedule-head-icon">{{ icon(name, "xs") }}</span>{{ label }}</li>
+          {% endfor %}
+        </ol>
+      </div>
+    </section>
+
+    <section class="card schedule-history" id="schedule-history" aria-labelledby="schedule-history-heading" tabindex="-1">
+      <div class="schedule-card-heading schedule-history-heading">
+        <div class="schedule-plan-title"><span class="schedule-head-icon">{{ icon("list", "sm") }}</span><div><h2 id="schedule-history-heading">运行记录</h2><p class="schedule-note">每日计划的制作与发布结果</p></div></div>
+        <form method="get" action="{{ url_for('schedule_settings', _anchor='schedule-history') }}" data-schedule-refresh>
+          <button class="btn btn-secondary" type="submit">{{ icon("refresh", "sm") }}刷新记录</button>
+        </form>
+      </div>
+      <p class="sr-only schedule-refresh-message" data-schedule-refresh-message role="status"></p>
+      <p class="schedule-note schedule-refresh-message" data-schedule-full-refresh>关闭 JavaScript 时，刷新记录会重新载入整页。请先保存计划修改。</p>
+      <div class="schedule-filters" role="group" aria-label="筛选运行记录" hidden>
+        {% for key, label in (("all", "全部"), ("published", "已发布"), ("failed", "失败"), ("skipped", "已跳过")) %}
+          <button type="button" class="btn btn-quiet btn-small" data-run-filter="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </div>
+      <div data-schedule-records>
+      <p class="empty-state" data-schedule-empty role="status" hidden>没有匹配的运行记录。</p>
+      {% if runs %}
+        <div class="schedule-record-grid schedule-record-head" aria-hidden="true"><span>触发时间</span><span>对应期次</span><span>运行结果</span><span>结束时间</span><span>详情</span></div>
+        <ol class="schedule-runs">
+          {% for run in runs %}
+            {% set trigger = run.trigger %}
+            {% set latest = run.attempts[-1] if run.attempts else none %}
+            {% set reason = latest.reason if latest else trigger.reason %}
+            {% set status = "restored" if run.restore_hold else run.status %}
+            <li class="schedule-run" data-scheduled-at="{{ trigger.scheduled_at_utc }}" data-run-status="{{ status }}">
+              <details class="schedule-record">
+                <summary class="schedule-record-grid" aria-label="查看 {{ trigger.edition_date }} 期运行记录，{{ schedule_status(status)[1] }}">
+                  <span><span class="sr-only">触发时间</span>{{ time_value(trigger.scheduled_at_utc) }}</span>
+                  <span><span class="sr-only">对应期次</span><time class="mono" datetime="{{ trigger.edition_date }}">{{ trigger.edition_date }}</time></span>
+                  <span>{{ run_status(status) }}</span>
+                  <span><span class="sr-only">结束时间</span>{{ time_value(latest.finished_at_utc if latest else none, "—") }}</span>
+                  <span class="schedule-record-open">查看{{ icon("chevron", "xs") }}</span>
+                </summary>
+                <div class="schedule-record-detail">
+              <dl class="schedule-facts schedule-record-facts">
+                <div><dt>触发时间</dt><dd>{{ time_value(trigger.scheduled_at_utc) }}</dd></div>
+                <div><dt>对应期次</dt><dd><time class="mono" datetime="{{ trigger.edition_date }}">{{ trigger.edition_date }}</time></dd></div>
+                <div><dt>运行结果</dt><dd>{{ run_status(status) }}</dd></div>
+                <div><dt>结束时间</dt><dd>{{ time_value(latest.finished_at_utc if latest else none, "—") }}</dd></div>
+                <div><dt>实际开始</dt><dd>{{ time_value(latest.started_at_utc if latest else none) }}</dd></div>
+                <div><dt>正式发布</dt><dd>{{ time_value(run.edition_published_at_utc, "尚未发布", seconds=true) }}</dd></div>
+              </dl>
+              {% if reason %}<p class="schedule-note schedule-reason">
+                {% if latest and latest.failure_stage %}{{ stage_labels.get(latest.failure_stage) or publish_stage_labels.get(latest.failure_stage, "执行检查") }} · {% endif %}
+                {{ schedule_reason(reason) }}</p>{% endif %}
+              {% if run.edition_backup_status %}
+                <p class="schedule-note">{{ {"complete": "备份已完成", "failed": "备份待补", "queued": "备份待补", "running": "备份进行中"}.get(run.edition_backup_status, "备份状态未知") }}
+                  {% if run.edition_backup_status == "complete" and not run.snapshot_exists %} · 当前备份目录不存在{% endif %}</p>
+              {% endif %}
+              {% if run.attempts %}
+                <details class="usage-requests schedule-attempts">
+                  <summary data-schedule-focus="attempts" aria-label="{{ trigger.edition_date }} 期尝试记录">尝试记录（{{ run.attempts|length }}）</summary>
+                  <ol>
+                    {% for attempt in run.attempts|reverse %}
+                      <li>
+                        <div class="schedule-card-heading"><strong>尝试 v{{ attempt.version }} · {{ "补备份" if attempt.kind == "backup" else "制作" }}</strong>{{ run_status(attempt.status) }}</div>
+                        <dl class="schedule-facts">
+                          <div><dt>开始时间</dt><dd>{{ time_value(attempt.started_at_utc) }}</dd></div>
+                          <div><dt>结束时间</dt><dd>{{ time_value(attempt.finished_at_utc, "尚未结束") }}</dd></div>
+                        </dl>
+                        {% if attempt.failure_stage or attempt.reason %}
+                          <p class="schedule-note">
+                            {% if attempt.failure_stage %}{{ stage_labels.get(attempt.failure_stage) or publish_stage_labels.get(attempt.failure_stage, "执行检查") }}{% endif %}
+                            {% if attempt.failure_stage and attempt.reason %} · {% endif %}{% if attempt.reason %}{{ schedule_reason(attempt.reason) }}{% endif %}
+                          </p>
+                        {% endif %}
+                      </li>
+                    {% endfor %}
+                  </ol>
+                </details>
+              {% endif %}
+              {% if run.has_issue or run.retry_kind %}
+                <div class="schedule-run-actions">
+                  {% if run.has_issue %}
+                    <a class="link-action" data-nav data-schedule-focus="issue" href="{{ url_for('detail', edition=trigger.edition_date) }}">查看期次{{ icon("chevron", "xs") }}</a>
+                  {% endif %}
+                  {% if run.retry_kind and (not run.restore_hold or run.restore_action_id) %}
+                    <form method="post" action="{{ url_for('schedule_action') }}">
+                      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                      <input type="hidden" name="scheduled_at_utc" value="{{ trigger.scheduled_at_utc }}">
+                      <input type="hidden" name="version" value="{{ run.version }}">
+                      <input type="hidden" name="action" value="{{ 'restore' if run.restore_hold else 'retry' }}">
+                      {% if run.restore_hold %}<input type="hidden" name="action_id" value="{{ run.restore_action_id }}">{% endif %}
+                      <button type="submit" class="btn btn-secondary" data-schedule-focus="{{ 'restore' if run.restore_hold else run.retry_kind }}">{{ "确认恢复" if run.restore_hold else "补备份" if run.retry_kind == "backup" else "重试制作" }}</button>
+                    </form>
+                  {% endif %}
+                </div>
+              {% endif %}
+                </div>
+              </details>
+            </li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        <div class="empty-state"><strong>暂无运行记录</strong>计划触发后可在此查看制作与发布结果。</div>
+      {% endif %}
+      </div>
+    </section>
+  </div>
+  <dialog class="schedule-record-dialog" id="schedule-record-dialog" aria-labelledby="schedule-record-title">
+    {{ dialog_head("schedule-record-title", "运行详情", true) }}
+    <div class="dialog-body" data-run-dialog-body></div>
+    <div class="dialog-actions">
+      <div class="schedule-run-actions" data-run-dialog-actions></div>
+      <button type="button" class="btn btn-secondary" data-close-dialog>关闭</button>
+    </div>
+  </dialog>
+{% endblock %}

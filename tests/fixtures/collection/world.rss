@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>World fixture</title><link>https://world.example.org/</link><description>World</description>
+  <item><title>Shared report</title><link>https://world.example.org/story?id=42&amp;utm_source=rss</link>
+    <pubDate>Wed, 18 Nov 2026 19:00:00 -0500</pubDate>
+    <description><![CDATA[<p>Report summary.</p>]]></description></item>
+  <item><title>Renamed report</title><link>https://world.example.org/story?id=42&amp;fbclid=fixture</link>
+    <pubDate>Thu, 19 Nov 2026 01:00:00 GMT</pubDate></item>
+  <item><title>Different report</title><link>https://world.example.org/story?id=43</link>
+    <pubDate>Thu, 19 Nov 2026 13:00:00 GMT</pubDate></item>
+  <item><title>Missing date</title><link>https://world.example.org/missing</link></item>
+  <item><title>Before cutoff</title><link>https://world.example.org/old</link>
+    <pubDate>Wed, 18 Nov 2026 23:59:59 GMT</pubDate></item>
+  <item><title>Exclusive end</title><link>https://world.example.org/new</link>
+    <pubDate>Fri, 20 Nov 2026 00:00:00 GMT</pubDate></item>
+</channel></rss>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Atom fixture</title><id>https://atom.example.org/</id><updated>2026-11-20T00:00:00Z</updated>
+  <entry><id>https://atom.example.org/story</id><title>shared report</title>
+    <link href="https://atom.example.org/story" /><published>2026-11-19T15:00:00+08:00</published>
+    <updated>2026-11-20T00:00:00Z</updated></entry>
+  <entry><id>https://atom.example.org/updated</id><title>Only updated</title>
+    <link href="https://atom.example.org/updated" /><updated>2026-11-19T15:30:00+08:00</updated></entry>
+  <entry><id>https://atom.example.org/old</id><title>Old article</title>
+    <link href="https://atom.example.org/old" /><published>2026-11-18T00:00:00Z</published>
+    <updated>2026-11-19T15:30:00+08:00</updated></entry>
+</feed>

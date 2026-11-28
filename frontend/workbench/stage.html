@@ -1,0 +1,126 @@
+{% from "components.html" import icon, chip with context %}
+{% from "diagnostics.html" import analysis_stats, total_tokens, validation_diagnostic, trim_notes with context %}
+{% macro duration(attempt, restored) -%}
+  {% if (restored and not attempt.finished) or attempt.status == "interrupted" %}恢复前未结束
+  {% elif attempt.finished and attempt.stage == "validate" and attempt.summary and "elapsed_seconds" in attempt.summary %}
+    {% if attempt.summary.elapsed_seconds < 0.001 %}少于 0.001 秒{% else %}{{ "%.3f"|format(attempt.summary.elapsed_seconds) }} 秒{% endif %}
+  {% elif attempt.finished and attempt.stage == "validate" and attempt.status in ("success", "reused") and attempt.started == attempt.finished %}少于 1 秒
+  {% elif attempt.finished %}{{ elapsed(attempt.started, attempt.finished) }}
+  {% elif attempt.status == "running" %}<span data-start="{{ attempt.started }}">{{ elapsed(attempt.started) }}</span>
+  {% else %}未知{% endif %}
+{%- endmacro %}
+{% set attempt = progress.attempt %}
+{% set kind = progress.kind %}
+{% set metrics = issue.metrics.get(stage, {}) %}
+{% set summary = (attempt.summary or {}) if attempt else {} %}
+{% set archive = metrics.get("sections", {}).get("github", {}).get("archive") %}
+{% set validation = issue.validation if stage == "validate" else none %}
+{% set latest_summary = attempt.summary or {} if attempt else {} %}
+<section class="stage-card" id="stage-{{ stage }}" aria-labelledby="stage-label-{{ stage }}" data-detail-region="stage-{{ stage }}" data-kind="{{ kind }}" data-open="false" data-scroll-anchor>
+  <div class="stage-main">
+    <span class="stage-bubble">{{ icon({"collect":"archive", "analyze":"spark", "validate":"shield"}[stage]) }}</span>
+    <div class="stage-info">
+      <h3 id="stage-label-{{ stage }}">{{ label }}</h3>
+      <p{% if stage == "analyze" %} class="stage-analysis-summary"{% endif %}>
+        {% if stage == "collect" and archive and attempt and attempt.status in ("success", "reused") %}
+          {% set feeds = metrics.sections.values()|selectattr("healthy_sources", "defined")|list %}
+          GH Archive {{ archive.validated_hours }}/{{ archive.expected_hours }} 小时{% if feeds %}；新闻源 {{ feeds|sum(attribute="healthy_sources") }} 可用 · {{ feeds|sum(attribute="failed_sources") }} 失败{% endif %}
+        {% elif stage == "collect" and latest_summary.get("collection") %}
+          {% for source, progress in latest_summary.collection.items() %}{% if loop.last %}{{ collection_sources[source] }}{% if "validated_hours" in progress %} {{ progress.validated_hours }}/{{ progress.expected_hours }} 小时{% elif "processed" in progress %} {{ progress.processed }}/{{ progress.total }}{% endif %}{% endif %}{% endfor %}
+        {% elif stage == "analyze" and attempt %}模型 {{ summary.get("model", "未知") }}{% if attempt.status != "reused" %} · 总 Token {{ total_tokens(summary, attempt) }}{% endif %}
+        {% elif validation and validation.sections %}{% if validation.version %}草稿 v{{ validation.version }} · 校验通过{% else %}已复核栏目条数和来源{% endif %}
+        {% elif validation and validation.version %}上次通过 · 草稿 v{{ validation.version }}
+        {% elif validation and not issue.published_at %}待完整复核
+        {% else %}暂无阶段记录{% endif %}
+      </p>
+    </div>
+    <div class="stage-meta">
+      {{ chip(progress.status, label=progress.label) }}
+      <span class="subtle mono stage-duration">
+        {% if attempt %}
+          {{ duration(attempt, issue.restored) }}
+          {% elif issue.published_at or (issue.initiated_by == "automatic" and progress.status != "missing") %}未知
+        {% else %}—{% endif %}
+      </span>
+    </div>
+  </div>
+  <button type="button" class="stage-more" id="attempt-toggle-{{ stage }}" data-scroll-anchor data-toggle-stage="{{ stage }}"
+          aria-labelledby="attempt-action-{{ stage }} stage-label-{{ stage }}"
+          aria-expanded="false" aria-controls="stage-extra-{{ stage }}"><span id="attempt-action-{{ stage }}">查看阶段记录</span>{{ icon("down", "xs") }}</button>
+  <div class="stage-extra" id="stage-extra-{{ stage }}" aria-hidden="true" inert>
+    <div class="stage-extra-inner">
+      {% if archive %}
+        <div class="extra-grid">
+          <div><div class="fact-label">归档覆盖</div><div class="fact-value">{{ archive.validated_hours }}/{{ archive.expected_hours }} 小时</div></div>
+          {% for key, row in metrics.sections.items() if "healthy_sources" in row %}
+            <div><div class="fact-label">{{ sections[key] }}来源</div><div class="fact-value">{{ row.healthy_sources }} 可用 · {{ row.failed_sources }} 失败</div></div>
+          {% endfor %}
+          <div><div class="fact-label">候选总数</div><div class="fact-value">{{ metrics.sections.values()|sum(attribute="candidate_count") }}</div></div>
+        </div>
+      {% endif %}
+      {% if validation %}
+        <p class="subtle">校验范围包括期次、采集窗口、栏目条数、候选与来源一致性。</p>
+        {% set validated_sections = validation.sections or validation.previous_sections %}
+        {% if validation.version and validated_sections %}
+          <div class="extra-grid">
+            <div><div class="fact-label">{{ "已校验版本" if validation.sections else "上次校验通过版本" }}</div><div class="fact-value">v{{ validation.version }}</div></div>
+            {% for key, row in validated_sections.items() %}
+              <div><div class="fact-label">{{ sections[key] }}</div><div class="fact-value">{{ row.item_count }} 条{% if row.status == "empty" %} · {{ empty_labels.get(row.reason, "暂无入选") }}{% endif %}</div></div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% endif %}
+      {% for history in issue.attempts|reverse if history.stage == stage %}
+        <div class="history-line" id="attempt-{{ stage }}-{{ history.number }}" data-scroll-anchor>
+          {% set record = history.summary or {} %}
+          <strong>{{ "最近尝试 · " if loop.first else "" }}第 {{ history.number }} 次 · {{ status_labels[history.status] }}</strong>
+          {% if history.scheduled_version %}<span>定时尝试 v{{ history.scheduled_version }}</span>{% endif %}
+          {% if stage == "analyze" and history.status != "reused" %}
+            <div class="attempt-metrics">
+              <span>模型 {{ record.get("model", "未知") }}</span>
+              <span class="mono">总 Token {{ total_tokens(record, history) }}</span>
+            </div>
+          {% elif stage == "validate" and record.get("version") %}
+            <span>校验通过 · v{{ record.version }}</span>
+          {% endif %}
+          <span><time datetime="{{ history.started }}">{{ display_time(history.started) }}</time> · <span class="attempt-duration">{{ duration(history, issue.restored) }}</span></span>
+          {% if history.error %}<p>{{ error_labels[history.error] }} <code>{{ history.error }}</code></p>{% endif %}
+          {% if stage == "collect" and record.get("collection") %}
+            <ul class="collection-diagnostics">
+              {% for source, progress in record.collection.items() %}
+                <li>
+                  <strong>{{ collection_sources[source] }}</strong>
+                  {{ "中断" if progress.status == "running" and history.status == "interrupted" else status_labels[progress.status] }}
+                  {% if "elapsed_seconds" in progress %} · {{ "%.3f"|format(progress.elapsed_seconds) }} 秒{% endif %}
+                  {% if "validated_hours" in progress %} · 已验证 {{ progress.validated_hours }}/{{ progress.expected_hours }} 小时 · {{ progress.attempts }} 次档案尝试
+                  {% elif "processed" in progress %} · 已处理 {{ progress.processed }}/{{ progress.total }}{% endif %}
+                  {% if progress.attempted and progress.attempted > progress.processed %} · 已尝试查询 {{ progress.attempted }} 个仓库{% endif %}
+                  {% if "failed" in progress %} · {{ progress.failed }} 个来源失败{% endif %}
+                  {% if progress.category %} · {{ sections[progress.category] }}{% endif %}
+                  {% if progress.error %}<p>{{ error_labels[progress.error] }}</p>{% endif %}
+                  {% if progress.failed_hours %}<ul>{% for hour in progress.failed_hours %}
+                    <li>{{ hour.hour }} UTC · {{ hour.attempts }} 次 · {{ error_labels[hour.error] }}</li>
+                  {% endfor %}</ul>{% endif %}
+                  {% if progress.recovered_hours %}<ul>{% for hour in progress.recovered_hours %}
+                    <li>{{ hour.hour }} UTC · {{ hour.attempts }} 次 · 重试后验证通过</li>
+                  {% endfor %}</ul>{% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          {% elif stage == "validate" and record.get("sections") and not record.get("version") %}
+            <p>已复核期次、采集窗口、栏目条数和来源引用。</p>
+            <p>{% for key, section in record.sections.items() %}{{ sections[key] }} {{ section.item_count }} 条{% if not loop.last %} · {% endif %}{% endfor %}</p>
+          {% endif %}
+          {% if stage == "analyze" and history.status != "reused" %}
+            {{ validation_diagnostic(record) }}
+            {{ trim_notes(record) }}
+            <details class="attempt-details" id="analysis-details-{{ history.number }}">
+              <summary id="analysis-details-toggle-{{ history.number }}" data-scroll-anchor aria-label="第 {{ history.number }} 次整理的用量与模型响应">用量与模型响应</summary>
+              {{ analysis_stats(record, history) }}
+            </details>
+          {% endif %}
+        </div>
+      {% else %}<p class="subtle">暂无阶段记录</p>{% endfor %}
+    </div>
+  </div>
+</section>

@@ -1,0 +1,51 @@
+{% macro token_count(usage, field) -%}
+  {{ "{:,}".format(usage[field]) if usage.get(field) is not none else "未知" }}
+{%- endmacro %}
+{% set usage = issue.ai_usage %}
+{% set token_fields = {"prompt_tokens": "输入 Token", "completion_tokens": "输出 Token", "total_tokens": "总 Token"} %}
+<section class="summary-panel card usage-panel" aria-labelledby="usage-heading" data-detail-region="usage">
+  <h3 id="usage-heading" data-scroll-anchor tabindex="-1">本期 AI 用量</h3>
+  {% if usage.requests %}
+    <dl class="small-dl">
+      {% for key, label in token_fields.items() %}
+        <dt>{{ label }}</dt><dd class="mono" id="usage-{{ key }}">{{ token_count(usage.totals, key) }}</dd>
+      {% endfor %}
+    </dl>
+    <p class="usage-note">{{ usage.known }} 笔用量已知 · {{ usage.pending }} 笔用量待确认</p>
+    <details id="usage-requests" class="usage-requests">
+      <summary id="usage-toggle" data-scroll-anchor>调用明细（{{ usage.requests|length }}）</summary>
+      <ol>
+        {% for request in usage.requests %}
+          <li>
+            <div class="usage-request-heading">
+              <time datetime="{{ request.started_at_utc }}">{{ display_time(request.started_at_utc, seconds=true) }}</time>
+              <span>{{ {"pending": "结果待确认", "response": "已收到响应", "http_error": "HTTP " ~ request.http_status,
+                        "timeout": "请求超时", "network_error": "连接失败", "invalid_response": "响应无法读取"}[request.status] }}</span>
+            </div>
+            <dl class="small-dl">
+              <dt>请求模型</dt><dd>{{ request.model or "未知" }}</dd>
+              {% if request.response_model_reported and (not request.response_model or request.response_model != request.model) %}
+                <dt>响应模型</dt><dd>{{ request.response_model or "未能识别" }}</dd>
+              {% endif %}
+              {% for key, label in token_fields.items() %}<dt>{{ label }}</dt><dd class="mono">{{ token_count(request.usage, key) }}</dd>{% endfor %}
+              <dt>缓存命中输入</dt><dd class="mono">{{ token_count(request.usage, "prompt_cache_hit_tokens") }}</dd>
+              <dt>缓存未命中输入</dt><dd class="mono">{{ token_count(request.usage, "prompt_cache_miss_tokens") }}</dd>
+            </dl>
+            {% if not request.consistent %}<p class="usage-note">用量分项不一致，待核对。</p>{% endif %}
+          </li>
+        {% endfor %}
+      </ol>
+    </details>
+  {% endif %}
+  {% if usage.history %}
+    <p class="usage-note">历史整理记录 · {{ usage.history|length }} 次可核对摘要{% if usage.history_incomplete %} · 历史用量不完整{% endif %}</p>
+    <dl class="small-dl">
+      {% for key, label in token_fields.items() %}<dt>{{ label }}</dt><dd class="mono">{{ token_count(usage.history_totals, key) }}</dd>{% endfor %}
+    </dl>
+  {% endif %}
+  {% if usage.history_unknown and not usage.history %}
+    <p class="usage-note">历史用量未知</p>
+  {% elif not usage.requests and not usage.history %}
+    <p class="usage-note">暂无调用记录。</p>
+  {% endif %}
+</section>

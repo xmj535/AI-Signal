@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "components.html" import icon, page_head, rows with context %}
+{% block main %}
+  {{ page_head(page_title, "按期次查看制作状态、执行记录与发布结果。") }}
+  <section aria-label="筛选期次">
+    <div class="toolbar">
+      <form class="search" action="{{ url_for('issues') }}" method="get">
+        {{ icon("search", "sm") }}<label class="sr-only" for="issueSearch">搜索期次日期</label>
+        <input id="issueSearch" name="q" placeholder="搜索期次日期" type="search" value="{{ search }}" autocomplete="off" maxlength="10">
+        <input type="hidden" name="status" value="{{ selected }}">
+      </form>
+      <div class="filter-group">
+        <div class="filters" role="group" aria-label="按状态筛选">
+          <span class="filter-slider" aria-hidden="true"></span>
+          {% for key, (label, title) in issue_filters.items() %}
+            <a class="filter{{ ' active' if selected == key }}" data-filter="{{ key }}" data-title="{{ title }}"
+               href="{{ url_for('issues', status=key if key != 'all' else none, q=search or none) }}"
+               {% if selected == key %}aria-current="true"{% endif %}>
+              <span class="filter-main"><i class="filter-dot" aria-hidden="true"></i><span class="filter-label">{{ label }}</span></span><span class="filter-count mono">{{ counts[key] }}</span>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    <div id="issueList">
+      {{ rows(workspace_issues, selected, search, has_results) }}
+      <div class="empty-state" role="status"{% if has_results %} hidden{% endif %}><strong>没有匹配的期次</strong>调整筛选条件或搜索日期。
+        <div class="list-clear"><a class="btn btn-secondary btn-small" data-nav href="{{ url_for('issues') }}">{{ icon("refresh", "xs") }}重置筛选</a></div>
+      </div>
+    </div>
+  </section>
+  {% include "calendar.html" %}
+{% endblock %}

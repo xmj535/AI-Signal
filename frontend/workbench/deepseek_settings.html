@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "components.html" import icon, model_radios %}
+{% from "config_components.html" import settings_dialogs %}
+{% block main %}
+  {% set saved = model if source == "saved" else "" %}
+  <header class="page-head"><div><h1>模型设置</h1><p class="lead">默认模型与 API Key 独立保存，更新在下一次 AI 整理时生效。</p></div></header>
+  <div class="model-settings config-stack" data-config-page data-csrf="{{ csrf_token() }}">
+    <form class="card settings-form" method="post" action="{{ url_for('deepseek_settings') }}" data-saved-model="{{ saved }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <div class="settings-form-body">
+        <div class="model-setting-title"><span class="model-setting-icon">{{ icon("spark") }}</span><div><h2>DeepSeek 默认模型</h2><p>应用于后续制作任务</p></div></div>
+        {% if error %}<div class="alert" role="alert"><p>{{ error }}</p></div>{% endif %}
+        {% for notice in get_flashed_messages() %}<p class="settings-saved" role="status">{{ notice }}</p>{% endfor %}
+        <div class="model-setting-grid">
+        <section class="settings-current" aria-labelledby="current-model-heading">
+          <h2 id="current-model-heading">当前生效模型{% if model %}<span class="model-now">{{ icon("check-circle", "xs") }}使用中</span>{% endif %}</h2>
+          {% if model %}
+            <div class="settings-current-value">
+              {% if model in model_options %}<strong class="settings-model-name">{{ model_options[model] }}</strong>{% endif %}
+              <strong id="effective-model">{{ model }}</strong>
+              {% if source != "builtin" %}<span class="status settings-source">{{ "工作台设置" if source == "saved" else "环境配置" }}</span>{% endif %}
+            </div>
+          {% else %}
+            <p class="settings-invalid" role="status"><strong>环境配置异常</strong><br>DEEPSEEK_MODEL 配置无效。请修正环境配置，或选择 Flash 或 Pro 并保存。</p>
+          {% endif %}
+          {% if model %}<p class="model-current-note">已发起的任务保留所用模型。单次制作仍可选择其他模型。</p>{% endif %}
+        </section>
+        {{ model_radios("default-model", "默认模型", selected=saved, settings=true) }}
+        </div>
+      </div>
+      <div class="settings-actions">
+        <p class="settings-pending" role="status" data-settings-feedback></p>
+        <div class="model-action-buttons">
+          <button class="btn btn-secondary" type="button" data-model-reset hidden>恢复选择</button>
+          <button class="btn btn-primary" type="submit">保存设置</button>
+        </div>
+      </div>
+    </form>
+    {% with service="deepseek" %}{% include "config_credential.html" %}{% endwith %}
+    {{ settings_dialogs() }}
+  </div>
+{% endblock %}

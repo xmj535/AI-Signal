@@ -1,0 +1,69 @@
+{
+  "edition_date": "2026-11-20",
+  "window_start_utc": "2026-11-19T00:00:00Z",
+  "window_end_utc": "2026-11-20T00:00:00Z",
+  "candidates": {
+    "github": [
+      {
+        "id": "github:11", "category": "github", "repo_id": 11,
+        "name": "example-org/log-tool", "title": "example-org/log-tool",
+        "description": "A local log parsing tool with JSON output.", "language": "Python",
+        "topics": ["cli", "logs"], "stars_count": 54,
+        "stars_source": {
+          "name": "GH Archive", "url": "https://www.gharchive.org/",
+          "window_start_utc": "2026-11-19T00:00:00Z", "window_end_utc": "2026-11-20T00:00:00Z"
+        },
+        "sources": [{"name": "GitHub", "url": "https://github.com/example-org/log-tool"}]
+      }
+    ],
+    "politics": [
+      {
+        "id": "politics:warning-drill", "category": "politics",
+        "title": "Coastal cities announce joint flood warning exercise", "time_utc": "2026-11-19T08:10:00Z",
+        "sources": [
+          {"name": "Example World", "url": "https://example.org/world?id=42", "title": "Coastal cities announce joint flood warning exercise",
+           "time_utc": "2026-11-19T08:10:00Z", "time_field": "published",
+           "summary": "Two coastal cities announced a joint flood warning exercise. The exercise date is pending."}
+        ]
+      },
+      {
+        "id": "politics:shared-warning", "category": "politics",
+        "title": "Joint coastal warning trial proceeds", "time_utc": "2026-11-19T09:00:00Z",
+        "sources": [
+          {"name": "Example Wire", "url": "https://example.net/coastal?id=144", "title": "Joint coastal warning trial proceeds",
+           "time_utc": "2026-11-19T09:00:00Z", "time_field": "published",
+           "summary": "The same two coastal cities confirmed that the joint flood warning exercise would test shared alerts."}
+        ]
+      }
+    ],
+    "technology": [
+      {
+        "id": "technology:sensors", "category": "technology", "title": "Lab releases calibration dataset",
+        "time_utc": "2026-11-19T06:00:00Z",
+        "sources": [
+          {"name": "Example Tech", "url": "https://example.org/tech/sensors", "title": "Lab releases calibration dataset",
+           "time_utc": "2026-11-19T06:00:00Z", "time_field": "updated",
+           "summary": "The data contains paired measurements from low-cost air sensors and reference instruments."}
+        ]
+      }
+    ]
+  },
+  "collection_status": {
+    "github": {
+      "archive": {"expected_hours": 24, "validated_hours": 24, "unique_star_events": 54},
+      "metadata": {"status": "ok", "eligible_candidates": 1}
+    },
+    "politics": {
+      "status": "ok", "healthy_sources": 2, "failed_sources": 1,
+      "sources": [
+        {"name": "Example World", "url": "https://example.org/world/feed", "status": "ok"},
+        {"name": "Example Wire", "url": "https://example.net/world/feed", "status": "ok"},
+        {"name": "Example Unavailable", "url": "https://example.com/world/feed", "status": "failed", "error": "HTTP 503"}
+      ]
+    },
+    "technology": {
+      "status": "ok", "healthy_sources": 1, "failed_sources": 0,
+      "sources": [{"name": "Example Tech", "url": "https://example.org/tech/feed", "status": "ok"}]
+    }
+  }
+}

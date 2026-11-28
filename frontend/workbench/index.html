@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "components.html" import icon, page_head, chip, rows with context %}
+{% block main %}
+  {{ page_head("工作概览", today.year ~ " 年 " ~ today.month ~ " 月 " ~ today.day ~ " 日 · 北京时间") }}
+  <section class="metrics-row" aria-label="期次摘要">
+    {% for key, label, caption, symbol in [("ready", "待审阅", "需要人工确认", "file"), ("running", "处理中", "排队或执行中", "clock"), ("published", "已发布", "正式发布记录", "check-circle")] %}
+      <a class="metric card can-lift" data-nav href="{{ url_for('issues', status=key) }}">
+        <div><p class="metric-label">{{ label }}</p><p class="metric-value">{{ counts[key] }}</p><p class="metric-caption">{{ caption }}</p></div>
+        <span class="metric-icon">{{ icon(symbol) }}</span>
+      </a>
+    {% endfor %}
+  </section>
+  {% if focus %}
+    {% set ready = focus.status in ("ready_for_review", "restored_publish") %}
+    {% set bucket = issue_buckets.get(focus.status, focus.status) %}
+    {% set detail_url = url_for('detail', edition=focus.date) %}
+    {% set totals = focus.selection.totals %}
+    <div class="feature-grid">
+      <section class="card focus-card" aria-labelledby="focus-heading">
+        <div class="focus-top"><p class="tiny-label">最近制作期次</p>{{ chip(focus.status) }}</div>
+        <h2 class="focus-title mono" id="focus-heading">{{ focus.date }} 期</h2><p class="focus-caption">{{ window_text(focus.window) }}</p>
+        <div class="steps" aria-label="制作进度">
+          {% for stage, label in stage_labels.items() %}
+            {% set progress = stage_progress(focus, stage) %}
+            {% set attempt = progress.attempt %}
+            {% set kind = progress.kind %}
+            <div class="step {{ kind }}">
+              <div class="step-header"><span class="step-dot">{{ icon({"done":"check-circle", "failed":"alert"}.get(kind, "clock"), "sm") }}</span></div>
+              <p class="step-name">{{ label }}</p>
+              <p class="step-time">{{ elapsed(attempt.started, attempt.finished) if kind == "done" and attempt else progress.label }}</p>
+            </div>
+          {% endfor %}
+        </div>
+        <div class="focus-bottom">
+          <div class="focus-bottom-copy">
+            {{ {"ready":"草稿已完成校验，可以开始审阅。", "running":"本期正在处理。",
+                "failed":"本期需要处理，请先查看详情。", "published":"本期已完成发布。",
+                "restored_production":"本期制作等待人工确认。"}.get(bucket, "查看本期处理记录。") }}
+            <small>{% if focus.version %}草稿版本 v{{ focus.version }} · {% endif %}{{ {"manual":"手动制作","automatic":"自动制作"}.get(focus.initiated_by, "正式简报") }}</small>
+          </div>
+          <a class="btn btn-primary" data-nav href="{{ url_for('preview', edition=focus.date, version=focus.version) if ready else detail_url }}">
+            {{ "审阅草稿" if ready else {"running":"查看进度", "failed":"查看详情"}.get(bucket, "查看期次") }}{{ icon("arrow", "sm") }}
+          </a>
+        </div>
+      </section>
+      <section class="card pipeline-card" aria-labelledby="pipeline-heading">
+        <div class="pipeline-head"><h3 id="pipeline-heading">采集与入选</h3><span class="tiny-label">{{ focus.date }}</span></div>
+        <div class="pipeline-stat"><b class="mono">{{ totals.selected if totals.selected is not none else "—" }} <span class="pipeline-total">/ {{ totals.candidates if totals.candidates is not none else "—" }}</span></b><span>入选 / 候选</span></div>
+        <div class="pipeline-bars">
+          {% for key, name in sections.items() %}
+            {% set picked = focus.selection.sections[key].selected %}
+            {% set available = focus.selection.sections[key].candidates %}
+            <div><div class="bar-label"><span>{{ {"github":"GitHub", "politics":"时事政治", "technology":"科技"}[key] }}</span><span class="count mono">{{ picked if picked is not none else "—" }} / {{ available if available is not none else "—" }}</span></div>
+              <div class="track" aria-label="{{ name }} 入选 {{ picked if picked is not none else '未知' }}，候选 {{ available if available is not none else '未知' }}"><i data-percent="{{ [100, picked / available * 100]|min if picked is not none and available else 0 }}"></i></div>
+            </div>
+          {% endfor %}
+        </div>
+        <div class="pipeline-bottom">{% if totals.selected is not none and totals.candidates %}<span class="pipeline-ratio">入选率 {{ (totals.selected / totals.candidates * 100)|round(1) }}%</span>{% else %}<span>来自本期制作数据</span>{% endif %}<a class="link-action" data-nav href="{{ detail_url }}">查看详情 {{ icon("arrow", "xs") }}</a></div>
+      </section>
+    </div>
+  {% endif %}
+  <section aria-labelledby="recent-heading">
+    <div class="section-title"><h2 id="recent-heading">最近期次</h2><a class="link-action" data-nav href="{{ url_for('issues') }}">查看全部 {{ icon("arrow", "xs") }}</a></div>
+    {% if workspace_issues %}{{ rows(workspace_issues) }}
+    {% else %}<div class="empty-state"><strong>暂无期次记录</strong>新建期次后可在这里查看制作进度。</div>{% endif %}
+  </section>
+  {% include "calendar.html" %}
+{% endblock %}

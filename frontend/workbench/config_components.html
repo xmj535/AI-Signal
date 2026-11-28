@@ -1,0 +1,69 @@
+{% from "components.html" import icon, dialog_head, cancel_dialog with context %}
+{% macro config_head(id, symbol, title, subtitle, button=false) %}
+<div class="config-head">
+  <div class="config-title"><span class="config-icon">{{ icon(symbol) }}</span>
+    <div><h2 id="{{ id }}">{{ title }}</h2><p>{{ subtitle }}</p></div>
+  </div>
+  {% if button %}<button type="button" class="btn btn-primary" data-config-act="add">{{ icon("plus","sm") }}新增新闻源</button>{% endif %}
+</div>
+{% endmacro %}
+{% macro config_pill(label, tone="") %}
+<span class="config-pill{% if tone %} config-pill-{{ tone }}{% endif %}">{{ label }}</span>
+{% endmacro %}
+{% macro settings_dialogs(sources=false) %}
+{% if sources %}
+<dialog class="config-dialog" data-config-dialog="source" aria-labelledby="config-source-title">
+  {{ dialog_head("config-source-title", "新增新闻源", true) }}
+  <form class="config-form" method="post" action="{{ url_for('save_news_source') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="source_id"><input type="hidden" name="revision">
+    <div class="dialog-body">
+      <div class="cfg-select">
+        <span id="cfg-category-label" class="cfg-field-label">栏目</span>
+        <input name="category" type="hidden" value="politics">
+        <button type="button" class="cfg-select-trigger" id="cfg-cat-trigger" role="combobox" aria-haspopup="listbox"
+                aria-labelledby="cfg-category-label cfg-cat-value" aria-controls="cfg-category-list" aria-expanded="false"><span id="cfg-cat-value">全球时事政治</span>{{ icon("down","sm") }}</button>
+        <div class="cfg-select-menu" id="cfg-category-list" role="listbox" aria-labelledby="cfg-category-label" hidden>
+          {% for key, label in config_categories.items() %}
+          <button type="button" role="option" class="cfg-select-option" data-value="{{ key }}" tabindex="-1" aria-selected="{{ 'true' if loop.first else 'false' }}">
+            {{ icon("globe" if key == "politics" else "bolt","sm") }}<span>{{ label }}</span><span class="cfg-option-check">{{ icon("check-circle","xs") }}</span>
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+      <label class="field" for="cfg-name">名称<input id="cfg-name" name="name" maxlength="80" required placeholder="例如 NPR World"></label>
+      <label class="field" for="cfg-url">订阅地址<input id="cfg-url" name="url" maxlength="1000" required inputmode="url" placeholder="https://example.com/feed.xml"></label>
+      <p class="config-result" data-config-result role="status"></p>
+    </div>
+    <div class="dialog-actions">{{ cancel_dialog(false) }}
+      <button type="button" class="btn btn-secondary" data-config-test="{{ url_for('test_news_source') }}">{{ icon("refresh","sm") }}测试订阅</button>
+      <button type="submit" class="btn btn-primary" data-config-save>保存新闻源</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+<dialog class="config-dialog" data-config-dialog="secret" aria-labelledby="config-secret-title">
+  {{ dialog_head("config-secret-title", "填写凭据", true) }}
+  <form class="config-form" method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="version"><input type="hidden" name="mode" value="candidate"><input type="hidden" name="proof">
+    <div class="dialog-body">
+      <p class="config-dialog-intro">新凭据通过连接测试后才可保存。</p>
+      <label class="field" for="cfg-secret"><span data-secret-label>凭据</span><input id="cfg-secret" type="password" name="secret" maxlength="512" autocomplete="new-password" required></label>
+      <p class="config-result" data-config-result role="status"></p>
+    </div>
+    <div class="dialog-actions">{{ cancel_dialog(false) }}
+      <button type="button" class="btn btn-secondary" data-config-test>{{ icon("refresh","sm") }}测试连接</button>
+      <button type="submit" class="btn btn-primary" data-config-save disabled>保存凭据</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="config-dialog" data-config-dialog="confirm" aria-labelledby="config-confirm-title">
+  {{ dialog_head("config-confirm-title", "确认操作") }}
+  <form class="config-form" method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="revision"><input type="hidden" name="version">
+    <div class="dialog-body"><p class="config-dialog-intro" data-config-intro></p><p class="config-result" data-config-result role="status"></p></div>
+    <div class="dialog-actions">{{ cancel_dialog() }}<button type="submit" class="btn btn-danger" data-config-save>确认</button></div>
+  </form>
+</dialog>
+{% endmacro %}
