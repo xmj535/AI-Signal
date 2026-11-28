@@ -2,22 +2,22 @@
   <img src="frontend/workbench/static/brand/aisignal-icon.png" alt="" width="72">
 </p>
 <h1 align="center">AI-Signal</h1>
-<p align="center">中文简报的采集、审阅与发布</p>
 <p align="center">
   <a href="https://wdawd.art/">在线简报</a> ·
-  <a href="#本地运行">本地运行</a> ·
-  <a href="deploy/WORKBENCH_AUTH.md">Linux 部署</a>
+  <a href="#本地部署">本地部署</a> ·
+  <a href="deploy/WORKBENCH_AUTH.md">服务器部署</a>
 </p>
 
-AI-Signal 将 GitHub 开源项目、全球时事和科技新闻汇编为按期发布的中文简报。每期覆盖北京时间前一天 08:00 至当天 08:00。条目附原始来源，发布后可按期回看。
 
-## 从采集到发布
+AI-Signal 将 GitHub 开源项目、全球时事和科技新闻汇编为按期发布的简报。每期覆盖北京时间前一天 08:00 至当天 08:00。条目附原始来源，发布后可按期回看。
+
+## 流程
 
 1. **采集。** 依据 GH Archive 的 Star 事件筛选 GitHub 项目，通过 GitHub API 补充仓库资料。从工作台中配置的 RSS 和 Atom 来源收集新闻。
 2. **审阅。** DeepSeek 整理候选内容，程序核对条目结构和来源引用。工作台提供阶段记录、模型用量和草稿预览。
 3. **发布。** 在工作台审批当前草稿，也可设置北京时间的每日计划，由工作台在校验通过后自动发布。最新一期和往期内容均写入 `index.html`，可交给静态服务器托管。
 
-## 本地运行
+## 本地部署
 
 使用 Python 3.12 或更新版本。运行采集需要 `curl`。
 
