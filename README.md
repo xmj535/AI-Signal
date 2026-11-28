@@ -64,3 +64,9 @@ Linux 安装脚本安装并启动工作台，在终端引导绑定管理员验�
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+## 许可证
+
+本项目代码采用 [GNU Affero General Public License v3.0](LICENSE)。
+
+Copyright (c) 2026 xmj535
