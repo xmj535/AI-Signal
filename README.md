@@ -8,7 +8,6 @@
   <a href="deploy/WORKBENCH_AUTH.md">服务器部署</a>
 </p>
 
-
 AI-Signal 将 GitHub 开源项目、全球时事和科技新闻汇编为按期发布的简报。每期覆盖北京时间前一天 08:00 至当天 08:00。条目附原始来源，发布后可按期回看。
 
 ## 流程
@@ -47,11 +46,11 @@ python -m pip install -e './backend[workbench]'
 python -m ai_signal workbench --db var/workbench/brief.sqlite3 --output var/workbench/public/index.html
 ```
 
-打开 [本地工作台](http://127.0.0.1:8765/)。在「采集设置」配置订阅源和 GitHub Token，在「模型设置」保存 DeepSeek API Key 并选择默认模型。新建一个采集窗口已结束的期次，制作完成后即可预览草稿并发布。
+打开 [本地工作台](http://127.0.0.1:8765/)。在「采集设置」配置订阅源和 GitHub Token（[创建 GitHub Token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)），在「模型设置」保存 DeepSeek API Key（[获取 DeepSeek API Key](https://platform.deepseek.com/)）并选择默认模型。新建一个采集窗口已结束的期次，制作完成后即可预览草稿并发布。
 
 ## 服务端部署
 
-Linux 安装脚本安装并启动工作台，在终端引导绑定管理员验证器，并为宿主机或容器中的 Caddy 生成站点配置。接入 Caddy 后，通过管理域名登录工作台，使用独立域名提供简报阅读。[Linux 安装与恢复指南](deploy/WORKBENCH_AUTH.md)
+Linux 安装脚本安装并启动工作台，在终端引导绑定管理员验证器，并为宿主机或容器中的 Caddy 生成站点配置。接入 Caddy 后，通过管理域名登录工作台，使用独立域名提供简报阅读。详见[Linux 安装与恢复指南](deploy/WORKBENCH_AUTH.md)。
 
 ## 技术架构
 

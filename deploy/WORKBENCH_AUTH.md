@@ -18,7 +18,7 @@ sudo bash /opt/aisignal/deploy/install.sh \
   --brief-domain brief.example.org
 ```
 
-脚本安装 Python 依赖、准备运行账户和目录、生成认证密钥，并启动工作台和设置开机启动。首次运行按终端提示设置管理员密码，再把绑定密钥录入验证器 App。验证器使用 TOTP、SHA-1、6 位、30 秒。输入当前码完成绑定，首次网页登录使用下一组码。
+脚本安装 Python 依赖、准备运行账户和目录、生成认证密钥，并启动工作台和设置开机启动。首次运行按终端提示设置管理员密码，再把绑定密钥录入验证器 App（例如 [2FAS Auth](https://2fas.com/auth/)）。验证器使用 TOTP、SHA-1、6 位、30 秒。输入当前码完成绑定，首次网页登录使用下一组动态码。
 
 ## 2. 接入 Caddy
 
@@ -57,9 +57,9 @@ sudo systemctl restart caddy
 
 校验配置后使容器应用新的挂载和组权限。
 
-## 3. 制作首期
+## 3. 制作
 
-打开管理域名，测试并保存 GitHub Token 与 DeepSeek API Key。手动制作并审批首期，再从公开域名核对 HTTPS 和期次。每日定时在工作台设置。
+打开管理域名，测试并保存 GitHub Token 与 DeepSeek API Key。手动制作并审批，再从公开域名核对 HTTPS 和期次。每日定时在工作台设置。
 
 ## 升级与维护
 
@@ -82,7 +82,7 @@ sudo journalctl -u aisignal-workbench.service -n 40 --no-pager
 
 ## 备份与恢复
 
-简报快照包含同一期 SQLite 和 `index.html`，保存在简报库相邻的 `backups/`。恢复时将两份文件成对复制到隔离目录，核对期次后再切换正式路径。
+简报快照包含同一期 SQLite 和 `index.html`，保存在简报库相邻的 `backups/`。恢复时将两份文件成对复制到其他目录，核对期次后再切换正式路径。
 
 将认证库与 `totp.key`、`session.key` 一起加密备份。使用 SQLite 在线备份接口，或停服务后复制认证库。恢复旧认证库后，重新开放管理入口前执行密码重置或验证器重绑以吊销旧会话。
 
