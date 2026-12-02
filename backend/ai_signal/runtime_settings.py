@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .collection_settings import enabled_sources, identity
 from .credentials import CredentialStore
-from .storage import initialize
+from .storage import initialize, recent_github
 
 
 class RuntimeSettings:
@@ -28,3 +28,8 @@ class RuntimeSettings:
             sources = enabled_sources(db)
             store = CredentialStore(self.path, identity(db), "github")
             return sources, store.read().value
+
+    def github_history(self, day):
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            return recent_github(db, day)

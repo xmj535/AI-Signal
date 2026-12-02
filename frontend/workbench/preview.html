@@ -18,7 +18,7 @@
       </div>
       {% if can_publish or can_regenerate %}
         <div class="detail-actions">
-          {% if can_regenerate %}{{ regenerate_button() }}{% endif %}
+          {% if can_regenerate %}{{ regenerate_button(issue) }}{% endif %}
           {% if can_publish %}
             <button class="btn btn-primary" type="button" data-open-dialog="confirm-publication"
                     aria-haspopup="dialog" aria-controls="confirm-publication">{{ icon("check-circle", "sm") }}确认发布</button>

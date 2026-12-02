@@ -7,6 +7,7 @@ from .analysis import analyze
 from .analysis_data import AnalysisInput, as_object, as_sections, assemble_brief, load_analysis_input, read_json, within_window
 from .brief import Item, Window, read_item
 from .collection import collect
+from .github_history import RecentGitHub
 
 
 AI_TERMS = re.compile(
@@ -87,16 +88,20 @@ def validate_candidates(path: Path, edition_date: date) -> AnalysisInput:
     return edition
 
 
-def verified_automatic_artifacts(edition_date: date, directory: Path) -> set[str]:
+def verified_automatic_artifacts(edition_date: date, directory: Path, history=RecentGitHub()) -> set[str]:
     candidates = directory / "candidates.json"
     try:
-        validate_candidates(candidates, edition_date)
+        edition = validate_candidates(candidates, edition_date)
     except (OSError, ValueError, OverflowError):
         return set()
     try:
-        read_publication_draft(candidates, directory / "analysis.json", edition_date.isoformat())
+        items, _ = read_publication_draft(candidates, directory / "analysis.json", edition_date.isoformat())
     except (OSError, ValueError, OverflowError):
+        if history.includes_candidates(edition):
+            return set()
         return {"collect"}
+    if history.includes_draft(items):
+        return set()
     return {"collect", "analyze"}
 
 

@@ -310,6 +310,8 @@ h1 { font-size:29px; line-height:1.28; letter-spacing:-.9px; font-weight:760; }
 .alert button { border:0; background:none; padding:4px 0 0; color:#9b4740; text-decoration:underline; font-size:11px; }
 .published-summary { margin-bottom:16px; padding:14px 18px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; color:#61746a; font-size:12px; }
 .published-summary strong { color:var(--ink); font-size:12px; }
+.publication-conflict { flex-wrap:wrap; }
+.publication-conflict p { flex-basis:100%; margin-top:0; }
 .preview-shell { max-width:930px; margin:auto; }
 .preview-header { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:18px; margin-bottom:20px; }
 .preview-sub { color:var(--muted); font-size:12px; margin-top:8px; }

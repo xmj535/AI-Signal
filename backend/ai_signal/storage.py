@@ -1,10 +1,11 @@
 import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from .brief import Item, Window, utc_text
 from .collection_settings import initialize_settings
+from .github_history import CONFLICT, GitHubHistoryUnavailable, RecentGitHub, repository_id, repository_url
 
 
 ITEM_DISPLAY_COLUMNS = {
@@ -17,6 +18,7 @@ ITEM_DISPLAY_COLUMNS = {
 TASK_ACTION_COLUMNS = {
     "pending_action": "TEXT CHECK (pending_action IN ('start', 'retry', 'regenerate'))",
     "action_claimed": "INTEGER NOT NULL DEFAULT 0 CHECK (action_claimed IN (0, 1))",
+    "recollect_on_claim": "INTEGER NOT NULL DEFAULT 0 CHECK (recollect_on_claim IN (0, 1))",
     "automatic_status": "TEXT CHECK (automatic_status IN ('running', 'failed', 'interrupted', 'published'))",
     "automatic_stage": "TEXT",
     "automatic_backup": "TEXT CHECK (automatic_backup IN ('queued', 'running', 'failed', 'complete'))",
@@ -293,6 +295,13 @@ def initialize(db: sqlite3.Connection) -> None:
                 if name not in columns:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
                     queue_upgrade |= name == "restore_hold"
+                    if name == "recollect_on_claim":
+                        db.execute("""UPDATE production_tasks AS task SET recollect_on_claim = 1
+                                      WHERE task.pending_action = 'regenerate' AND task.action_claimed = 0
+                                        AND EXISTS (SELECT 1 FROM publication_approvals AS approval
+                                            WHERE approval.edition_date = task.edition_date
+                                              AND approval.version = task.draft_version AND approval.error = ?)""",
+                                   (CONFLICT,))
         if queue_upgrade:
             # Earlier two-file backups contain no way to distinguish copied work from a live queue.
             hold_snapshot_actions(db)
@@ -338,6 +347,32 @@ def pending_deletion_cleanups(db, output, *, due=None):
                                 (swap.committed = 1 AND swap.staging_cleaned = 0 AND swap.output_path = ?))
                            AND (? IS NULL OR (COALESCE(swap.committed, 1) = 1 AND removal.retry_at <= ?))
                          ORDER BY removal.sequence""", (str(output), due, due))
+
+
+def recent_github(db, day: str) -> RecentGitHub:
+    start = (date.fromisoformat(day) - timedelta(days=3)).isoformat()
+    bounds = (start, day)
+    eligible = "edition_date >= ? AND edition_date < ? AND published_at_utc IS NOT NULL"
+    try:
+        editions = tuple(row[0] for row in db.execute(
+            f"SELECT edition_date FROM editions WHERE {eligible} ORDER BY edition_date", bounds,
+        ))
+        rows = db.execute(
+            f"""SELECT item.dedupe_key, source.url FROM items AS item
+                LEFT JOIN item_sources AS source ON source.item_id = item.id
+                WHERE item.section = 'github' AND item.edition_date IN (
+                    SELECT edition_date FROM editions WHERE {eligible})""", bounds,
+        )
+        ids, links = set(), set()
+        for key, url in rows:
+            identity = repository_id(key)
+            if identity is not None:
+                ids.add(identity)
+            elif url and (link := repository_url(url)):
+                links.add(link)
+    except sqlite3.Error as error:
+        raise GitHubHistoryUnavailable() from error
+    return RecentGitHub(editions, frozenset(ids), frozenset(links))
 
 
 def published_editions(db):
@@ -386,9 +421,19 @@ def register_scheduled_restores(db: sqlite3.Connection) -> None:
 
 def save_edition(
     db: sqlite3.Connection, edition_date: str, window: Window, items: list[Item], *,
-    section_status: dict | None = None,
+    section_status: dict | None = None, replace_prepared: bool = False,
 ) -> None:
     with db:
+        if replace_prepared:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT published_at_utc FROM editions WHERE edition_date = ?",
+                             (edition_date,)).fetchone()
+            if row is None or row[0] is not None:
+                raise ValueError("待替换准备稿已变化或已发布")
+            db.execute("DELETE FROM item_sources WHERE item_id IN (SELECT id FROM items WHERE edition_date = ?)",
+                       (edition_date,))
+            for table in ("items", "section_status", "editions"):
+                db.execute(f"DELETE FROM {table} WHERE edition_date = ?", (edition_date,))
         saved = db.execute(
             """INSERT INTO editions (edition_date, window_start_utc, window_end_utc, prepared_at_utc)
                VALUES (?, ?, ?, ?) ON CONFLICT (edition_date) DO NOTHING""",

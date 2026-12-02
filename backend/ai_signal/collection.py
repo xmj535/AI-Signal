@@ -14,6 +14,7 @@ from .collection_diagnostics import COLLECTION_ERRORS, CollectionDiagnostics
 from .collection_http import Budget, CollectionError
 from .file_output import write_text_atomically
 from .github_collection import collect_repositories
+from .github_history import UNAVAILABLE, GitHubHistoryUnavailable
 from .news_collection import NEWS_CONFIG, collect_news
 from .credentials import CredentialStorageError, contains_secret
 from .feed_http import fetch_feed
@@ -29,6 +30,11 @@ def collect(edition_date: date, output: Path, *, settings) -> None:
     if output.resolve() == NEWS_CONFIG.resolve():
         raise CollectionError("候选输出路径必须与订阅源配置分开")
     print(f"采集 {edition_date.isoformat()} 期 [{utc_text(window.start)}, {utc_text(window.end)})", flush=True)
+    try:
+        history = settings.github_history(edition_date.isoformat())
+    except (GitHubHistoryUnavailable, OSError, sqlite3.Error) as error:
+        with diagnostics.step("github_rest", UNAVAILABLE):
+            raise CollectionError(COLLECTION_ERRORS[UNAVAILABLE], code=UNAVAILABLE) from error
     try:
         sources, github_token = settings.collection()
     except CredentialStorageError:
@@ -59,18 +65,20 @@ def collect(edition_date: date, output: Path, *, settings) -> None:
     ) as client:
         with diagnostics.step("github_rest", "github_unavailable"):
             repositories, metadata = collect_repositories(
-                client, ranked, window, budget, github_token
+                client, ranked, window, budget, github_token, history=history,
             )
         print(f"GitHub REST 产生 {len(repositories)} 个候选", flush=True)
         with diagnostics.step("rss", "rss_unavailable"):
             news, news_status = collect_news(sources, window, budget, fetcher=fetch_feed)
     candidates = {"github": repositories, **news}
+    dedup = metadata.pop("dedup")
     payload = {
         "edition_date": edition_date.isoformat(),
         "window_start_utc": utc_text(window.start),
         "window_end_utc": utc_text(window.end),
         "candidates": candidates,
-        "collection_status": {"github": {"archive": archives, "metadata": metadata}, **news_status},
+        "collection_status": {"github": {"archive": archives, "metadata": metadata, "dedup": dedup},
+                              **news_status},
     }
     budget.timeout(1)
     if github_token and contains_secret(payload, github_token):

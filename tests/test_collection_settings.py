@@ -108,9 +108,11 @@ class SettingsStorageTests(unittest.TestCase):
                     news.change_source(db, first["id"], first["revision"], enabled=False)
             return [], archive_stats
 
-        def github(_client, _ranked, _window, _budget, token):
+        def github(_client, _ranked, _window, _budget, token, *, history):
+            from ai_signal.github_collection import collect_repositories
+
             tokens.append(token)
-            return [], {}
+            return collect_repositories(_client, _ranked, _window, _budget, token, history=history)
 
         def rss(sources, *_args, **_kwargs):
             subscriptions.append(sources)
@@ -388,7 +390,6 @@ class SettingsRouteTests(unittest.TestCase):
         archive = {"validated_hours": 24, "expected_hours": 24, "downloaded_bytes": 1, "unique_star_events": 0}
         with (patch("ai_signal.collection.shutil.which", return_value="fixture-curl"),
               patch("ai_signal.collection.collect_archives", return_value=([], archive)),
-              patch("ai_signal.collection.collect_repositories", return_value=([], {"status": "empty"})),
               patch("ai_signal.collection.fetch_feed", side_effect=rss)):
             self.assertEqual(collect_main([*db_flags, "--date", "2026-11-20", "--output", str(candidates)]), 0)
         material = json.loads(candidates.read_text(encoding="utf-8"))

@@ -75,12 +75,12 @@ class TaskRecords:
             (self.clock(), self.edition_date, publication_token, publication_token),
         )
 
-    def queue_action(self, action: str, model: str | None, *, explicit: bool) -> None:
+    def queue_action(self, action: str, model: str | None, *, explicit: bool, recollect: bool) -> None:
         self.db.execute(
             """UPDATE production_tasks SET pending_action = ?, action_claimed = 0, updated_at_utc = ?,
-                   requested_model = ?, explicit_model = ?
+                   requested_model = ?, explicit_model = ?, recollect_on_claim = ?
                WHERE edition_date = ?""",
-            (action, timestamp(), model, explicit, self.edition_date),
+            (action, timestamp(), model, explicit, recollect, self.edition_date),
         )
 
     def active_analysis_summary(self, task) -> dict:
@@ -96,11 +96,12 @@ class TaskRecords:
                             (model, self.edition_date))
         return model
 
-    def discard_analysis(self) -> None:
+    def discard_analysis(self, *, recollect: bool = False) -> None:
         with self.db:
             self.db.execute(
-                """UPDATE production_tasks SET analyze_attempt_id = NULL, validate_attempt_id = NULL
-                   WHERE edition_date = ?""", (self.edition_date,),
+                """UPDATE production_tasks SET analyze_attempt_id = NULL, validate_attempt_id = NULL,
+                       collect_attempt_id = CASE WHEN ? THEN NULL ELSE collect_attempt_id END
+                   WHERE edition_date = ?""", (recollect, self.edition_date),
             )
 
     def claim_action(self, action: str) -> None:
@@ -108,6 +109,7 @@ class TaskRecords:
             self.db.execute(
                 """UPDATE production_tasks SET action_claimed = 1, status = 'queued', current_stage = NULL,
                        error = NULL, finished_at_utc = NULL, updated_at_utc = ?,
+                       collect_attempt_id = CASE WHEN recollect_on_claim THEN NULL ELSE collect_attempt_id END,
                        analyze_attempt_id = CASE WHEN ? = 'regenerate' THEN NULL ELSE analyze_attempt_id END,
                        validate_attempt_id = CASE WHEN ? = 'regenerate' THEN NULL ELSE validate_attempt_id END
                    WHERE edition_date = ?""",
@@ -117,7 +119,7 @@ class TaskRecords:
     def finish_action(self) -> None:
         with self.db:
             self.db.execute(
-                """UPDATE production_tasks SET pending_action = NULL, action_claimed = 0
+                """UPDATE production_tasks SET pending_action = NULL, action_claimed = 0, recollect_on_claim = 0
                    WHERE edition_date = ?""",
                 (self.edition_date,),
             )

@@ -36,7 +36,7 @@ MODEL_CONFLICT = "/issues/2026-11-21/regenerate"
 def fixture_server(app_python, output, *, model="", before_cutoff=False, validation_retry=False,
                    stage_timer=False, draft_review=False, validation_timer=False, schedule=False, legacy_artifacts=False,
                    schedule_timer=False, config_probes=False, detail_errors=False, auth=False,
-                   published_deletion=False, name="server"):
+                   published_deletion=False, github_dedup="", name="server"):
     with TemporaryDirectory(prefix="ai-signal-ui-") as directory, (output / f"{name}.log").open("wb") as log:
         process = subprocess.Popen(
             [app_python, "-u", str(HERE / "fixture_server.py"), directory], cwd=ROOT,
@@ -49,6 +49,7 @@ def fixture_server(app_python, output, *, model="", before_cutoff=False, validat
                  "AI_SIGNAL_UI_STAGE_TIMER": "1" if stage_timer else "",
                  "AI_SIGNAL_UI_SCHEDULE": "1" if schedule else "",
                  "AI_SIGNAL_UI_LEGACY_ARTIFACTS": "1" if legacy_artifacts else "",
+                 "AI_SIGNAL_UI_GITHUB_DEDUP": github_dedup,
                  "AI_SIGNAL_UI_PUBLISHED_DELETION": str(published_deletion) if published_deletion else "",
                  "AI_SIGNAL_UI_CONFIG_PROBES": "1" if config_probes else "",
                  "AI_SIGNAL_UI_DETAIL_ERRORS": "1" if detail_errors else "",
@@ -2287,18 +2288,73 @@ def published_deletion_cases(browser, app_python, output):
         expect(page.get_by_role("status").filter(has_text="公开简报已更新")).to_be_visible()
 
 
+def github_dedup_cases(browser, app_python, output):
+    target = "/issues/2026-12-02"
+    errors = []
+    for scenario, viewport, counts in (("full", DESKTOP, "REST 请求 5 · 候选 5 · 未扫描 24"),
+                                       ("few", MOBILE, "REST 请求 2 · 候选 2 · 未扫描 0"),
+                                       ("empty", DESKTOP, "REST 请求 0 · 候选 0 · 未扫描 0"),
+                                       ("conflict", MOBILE, "REST 请求 2 · 候选 2 · 未扫描 0")):
+        with (fixture_server(app_python, output, github_dedup=scenario, name=scenario) as base,
+              browser_context(browser, viewport, "reduce", errors) as context):
+            page = context.new_page()
+            assert page.goto(base + "/issues/2026-12-01/published").status == 200
+            expect(page.get_by_text("样例项目 1", exact=True)).to_be_visible()
+            assert page.goto(base + target).status == 200
+            if scenario == "conflict":
+                page.locator("#preview-draft").click()
+                page.locator('[data-open-dialog="confirm-publication"]').click()
+                page.locator("#confirm-publication button[type=submit]").click()
+                expect(page.get_by_text("GitHub 入选项目已在近期刊出。请重新制作并审批新版本。")).to_be_visible()
+                expect(page.locator("#retry-publication")).to_have_count(0)
+                heading = page.locator("#publication-heading").bounding_box()
+                assert heading["width"] > heading["height"], heading
+                screenshot(page, output, "github-dedup-conflict")
+                page.locator("#regenerate-draft").click()
+                expect(page.locator("#regeneration-impact")).to_contain_text("将从采集重新开始")
+                screenshot(page, output, "github-dedup-recollect-confirm")
+                page.locator("#regeneration-form button[type=submit]").click()
+                expect(page.locator("#issue-title + .status ~ .version")).to_have_text("v2")
+                assert page.goto(base + target + "/preview?version=1").status == 200
+                expect(page.get_by_text("只读", exact=True)).to_be_visible()
+                expect(page.get_by_text("样例项目 1", exact=True)).to_be_visible()
+                assert page.goto(base + target + "/preview?version=2").status == 200
+                expect(page.locator('[data-open-dialog="confirm-publication"]')).to_be_visible()
+                expect(page.get_by_text("样例项目 2", exact=True)).to_be_visible()
+                assert page.goto(base + target).status == 200
+            page.locator("#attempt-toggle-collect").click()
+            stage = page.locator("#stage-collect")
+            expect(stage.get_by_text(counts, exact=False)).to_be_visible()
+            expect(stage.get_by_text("近期已刊期次 2026-12-01 · ID 排除 1", exact=False)).to_be_visible()
+            if scenario == "empty":
+                expect(stage.get_by_text("扫描范围内项目均已在近期刊出。")).to_be_visible()
+            screenshot(page, output, f"github-dedup-{scenario}-collection", target=stage)
+            if scenario == "empty":
+                page.locator("#preview-draft").click()
+                expect(page.get_by_text("窗口内无候选", exact=False)).to_be_visible()
+                screenshot(page, output, "github-dedup-empty-preview")
+    assert not errors, errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app-python", default=sys.executable, help="安装了工作台依赖的 Python")
     parser.add_argument("--browser-executable", help="使用指定 Chrome/Chromium")
     parser.add_argument("--capture-only", action="store_true", help="运行交互检查并保存候选图")
     parser.add_argument("--deletion-only", action="store_true", help="仅验证单期删除并保存候选图")
+    parser.add_argument("--github-dedup-only", action="store_true", help="仅验证 GitHub 跨期去重并保存候选图")
     args = parser.parse_args()
     var = ROOT / "var"
     var.mkdir(exist_ok=True)
     output = Path(mkdtemp(prefix="ui-review-", dir=var))
     print(f"浏览器证据目录 {output}", flush=True)
     errors = []
+    if args.github_dedup_only:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=args.browser_executable, args=CHROMIUM_ARGS)
+            github_dedup_cases(browser, args.app_python, output)
+            print("GitHub 跨期去重浏览器检查通过。")
+        return
     with fixture_server(args.app_python, output) as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.browser_executable, args=CHROMIUM_ARGS)
         if args.deletion_only:

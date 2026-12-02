@@ -16,16 +16,17 @@ from .brief import Window, utc_text
 from .collection_diagnostics import collection_record
 from .deepseek_usage import record_requests
 from .file_output import write_text_atomically
+from .github_history import CONFLICT, UNAVAILABLE, GitHubHistoryConflict, GitHubHistoryUnavailable
 from .issue_deletion import DeletionConflict, accept_deletion, cleanup_locked, resume_public_deletion
 from .model_selection import MODELS, InvalidModelConfiguration, default_model, save_default_model, validate_selection
 from .publication_files import (
     PageMarker, PublicationBusy, checked_page_marker, publication_locks, publication_paths, publication_snapshot,
 )
-from .publish import PublicationFailure, run_publication
+from .publish import PublicationFailure, publication_error_code, run_publication
 from .stage_summary import analysis_summary, collection_summary, file_sha, section_summary
 from .storage import (
     TASK_CAN_RESUME, initialize, latest_issue_deletion, latest_published_date, pending_deletion_cleanups,
-    pending_public_deletion,
+    pending_public_deletion, recent_github,
 )
 from .task_records import STAGES, TaskRecords, timestamp
 
@@ -146,9 +147,16 @@ class DraftWorkflow:
             records = TaskRecords(db, edition_date.isoformat())
             task = records.task()
             self._check_deletion(db, edition_date.isoformat(), generation)
-            if task is None or not version or task["draft_version"] != version:
+            if task is None or not version:
                 raise ValueError("草稿版本已失效，请返回详情刷新")
             execution = _DraftExecution(records, self.artifact_root, edition_date, RuntimeSettings(self.db_path))
+            if allow_previous and db.execute(
+                "SELECT 1 FROM publication_approvals WHERE edition_date = ? AND version = ? AND error = ?",
+                (edition_date.isoformat(), version, CONFLICT),
+            ).fetchone():
+                return execution.previous_draft(version)
+            if task["draft_version"] != version:
+                raise ValueError("草稿版本已失效，请返回详情刷新")
             if task["status"] == "ready_for_review" and not task["pending_action"]:
                 return execution.verified_draft(task)
             if allow_previous and task["status"] in ("failed", "interrupted") and not task["pending_action"]:
@@ -190,6 +198,8 @@ class DraftWorkflow:
                             and not self.publication_snapshot(db, publication.marker, current=True))):
                         approvals.update(version, backup_status="queued", error=None, failure_stage=None)
                     return
+                if approval["error"] == CONFLICT:
+                    raise ActionConflict(str(GitHubHistoryConflict()))
                 if retry and approval["error"] == "approval_invalid":
                     raise ActionConflict("获批草稿已失效，请重新预览并确认发布。")
                 if approval["error"] != "approval_invalid" and not retry and not restored:
@@ -257,7 +267,8 @@ class DraftWorkflow:
                 if action == "start":
                     return
                 raise ActionConflict("请先确认是否继续历史快照中的制作动作。")
-            if approval_pending(ApprovalRecords(db, day).latest()):
+            approval = ApprovalRecords(db, day).latest()
+            if approval_pending(approval):
                 if action == "start":
                     return
                 raise ActionConflict("该期正在发布，请等待当前操作结束。")
@@ -288,7 +299,9 @@ class DraftWorkflow:
                 if not reusable and displayed_default is not None and displayed_default != chosen:
                     previous = MODELS.get(displayed_default, "页面所示模型" if displayed_default else "无效配置")
                     raise ActionConflict(f"默认模型已从 {previous} 改为 {MODELS.get(chosen, chosen)}，请核对后重新提交")
-            records.queue_action(action, chosen, explicit=selection is not None)
+            recollect = (action == "regenerate" and approval is not None
+                         and approval["version"] == version and approval["error"] == CONFLICT)
+            records.queue_action(action, chosen, explicit=selection is not None, recollect=recollect)
 
     def set_default_model(self, model: str | None) -> None:
         with self._write_database() as db, db:
@@ -354,7 +367,8 @@ class DraftWorkflow:
                     records.claim_action(action)
                 execution = _DraftExecution(records, self.artifact_root, date.fromisoformat(day), RuntimeSettings(self.db_path))
                 queued = records.task()["status"] == "queued"
-                execution.resume(retry=queued and action == "retry", candidates_only=action == "regenerate",
+                execution.resume(retry=queued and action == "retry",
+                                 candidates_only=action == "regenerate" and not task["recollect_on_claim"],
                                  switch_on_retry=action == "retry" and bool(task["explicit_model"]))
             if action:
                 records.finish_action()
@@ -453,14 +467,15 @@ class DraftWorkflow:
             run_publication(db, day, Window.for_date(date.fromisoformat(day)), self.db_path.parent,
                             self.output, self.staging, approved=approved, on_published=record_publication)
         except PublicationFailure as error:
-            return self._record_publication_failure(db, approvals, version, error.stage)
+            return self._record_publication_failure(db, approvals, version, error.stage,
+                                                    publication_error_code(error.__cause__))
 
         marker = self.publication_state(db).marker
         with db:
             approvals.mark_published(version, marker.published_at, "complete")
         return True
 
-    def _record_publication_failure(self, db, approvals, version, stage) -> bool:
+    def _record_publication_failure(self, db, approvals, version, stage, code) -> bool:
         marker = self.publication_state(db).marker
         if marker is not None and marker.edition_date == approvals.day:
             with db:
@@ -469,9 +484,10 @@ class DraftWorkflow:
                     error="backup_failed" if stage == "backup" else "publication_reconcile",
                 )
             return stage == "backup"
+        reason = {"match_prepared": "prepared_conflict", "github_history": code}.get(stage, "publish_failed")
         with db:
             approvals.update(version, status="failed", finished_at_utc=timestamp(), failure_stage=stage,
-                             error="prepared_conflict" if stage == "match_prepared" else "publish_failed")
+                             error=reason)
         return True
 
     def _check_published_snapshot(self, db, approvals, version, published) -> None:
@@ -513,6 +529,8 @@ class _DraftExecution:
         self.day = edition_date
         self.active: dict[str, sqlite3.Row] = {}
         self.record_reuse = False
+        self.collected = None
+        self.checked_items = None
         self.result = None
         self.validated_version = None
 
@@ -580,6 +598,19 @@ class _DraftExecution:
                 self.records.discard_analysis()
                 self.active.pop("analyze")
                 self.active.pop("validate", None)
+        if "collect" in self.active:
+            try:
+                history = recent_github(self.records.db, self.day.isoformat())
+            except GitHubHistoryUnavailable:
+                self.records.stop("collect", "failed", UNAVAILABLE)
+                return
+            if "analyze" in self.active:
+                stale = history.includes_draft(self.checked_items)
+            else:
+                stale = history.includes_candidates(self.collected)
+            if stale:
+                self.records.discard_analysis(recollect=True)
+                self.active.clear()
         self.record_reuse = retry or candidates_only
         try:
             production.prepare_draft(self.day, self._attempt, self._validate, self._model_for_request,
@@ -750,14 +781,18 @@ class _DraftExecution:
             raise ValueError("产物摘要已变化")
         if stage == "collect":
             edition = production.validate_candidates(path, self.day)
-            return sha, collection_summary(path, edition)
+            summary = collection_summary(path, edition)
+            self.collected = edition
+            return sha, summary
 
         candidates = self._path(self.active["collect"])
         if file_sha(candidates) != self.active["collect"]["sha256"]:
             raise ValueError("候选产物摘要已变化")
         if stage == "analyze":
-            _, states = production.read_publication_draft(candidates, path, self.day.isoformat())
-            return sha, analysis_summary(path, states)
+            items, states = production.read_publication_draft(candidates, path, self.day.isoformat())
+            summary = analysis_summary(path, states)
+            self.checked_items = items
+            return sha, summary
 
         analysis = self._path(self.active["analyze"])
         if file_sha(analysis) != self.active["analyze"]["sha256"]:

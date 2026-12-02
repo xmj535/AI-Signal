@@ -17,6 +17,7 @@ COLLECTION_ERRORS = {
     "github_credential_storage": "GitHub 凭据存储不可读。请检查采集设置。",
     "github_auth": "GitHub REST 鉴权失败。请检查采集设置中的 GitHub Token。",
     "github_unavailable": "GitHub REST 元数据不可用。请检查网络和服务状态。",
+    "github_history_unavailable": "近期已刊 GitHub 项目读取失败，请检查正式数据库后重试。",
     "rss_unavailable": "RSS 整栏来源采集失败。请检查订阅源和网络。",
     "rss_config": "RSS 订阅源配置无效。请检查来源清单。",
     "collection_output": "候选文件无法写入。请检查运行目录和磁盘空间。",

@@ -52,6 +52,7 @@ ERROR_LABELS = {
     "stage_failed": "本阶段执行失败。请核对配置或输入后重试。",
     "approval_invalid": "获批草稿已失效，请重新预览并确认发布。",
     "prepared_conflict": "同日数据库准备稿与获批草稿不一致。两份资料已保留。",
+    "github_recent_conflict": "GitHub 入选项目已在近期刊出。请重新制作并审批新版本。",
     "publish_failed": "发布未完成。请核对失败阶段后重试。",
     "backup_failed": "已发布，备份待补。可重试备份。",
     "publication_reconcile": "首页已换页，发布时间或备份待补记。",
@@ -61,6 +62,7 @@ ERROR_LABELS = {
 }
 PUBLISH_STAGE_LABELS = {
     "check": "核对期次", "approval": "复核获批草稿", "match_prepared": "核对同日准备稿",
+    "github_history": "复核近期 GitHub 项目",
     "backup_previous": "备份上一期", "prepare": "读取待发布内容", "store": "存储简报",
     "render": "渲染首页", "replace": "替换首页", "mark_published": "写入发布时间",
     "record_publication": "更新发布状态", "backup": "备份本期",

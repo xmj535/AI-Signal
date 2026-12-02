@@ -11,6 +11,7 @@ from .archive import ARCHIVE_SOURCE, RankedRepo
 from .brief import Window, read_source, utc_text
 from .collection_diagnostics import collection_progress
 from .collection_http import Budget, CollectionError, fetch
+from .github_history import RecentGitHub, repository_url
 
 
 MAX_REPOS = 30
@@ -52,9 +53,10 @@ def quota_delay(status: int, headers: httpx.Headers, body: bytes) -> float | Non
     return None
 
 
-def fetch_metadata(client, url, budget, headers):
+def fetch_metadata(client, url, budget, headers, before_send=None):
     for _ in range(5):
-        status, response_headers, body = fetch(client, url, budget, max_bytes=1024**2, headers=headers)
+        status, response_headers, body = fetch(client, url, budget, max_bytes=1024**2, headers=headers,
+                                               before_send=before_send)
         if status not in (301, 302, 307, 308):
             return status, response_headers, body
         location = response_headers.get("Location")
@@ -71,13 +73,16 @@ def fetch_metadata(client, url, budget, headers):
     return status, response_headers, body
 
 
-def fetch_repository(client, repo: RankedRepo, budget: Budget, headers: dict) -> tuple[str, dict | None]:
+def fetch_repository(client, repo: RankedRepo, budget: Budget, headers: dict,
+                     before_send=None) -> tuple[str, dict | None]:
     slug = "/".join(quote(part, safe="") for part in repo.repo_name.split("/"))
     url = f"https://api.github.com/repos/{slug}"
     for attempt in range(3):
         try:
-            status, response_headers, body = fetch_metadata(client, url, budget, headers)
+            status, response_headers, body = fetch_metadata(client, url, budget, headers, before_send)
         except CollectionError as error:
+            if error.collection_code == "collection_budget":
+                raise
             if attempt < 2 and budget.wait(2 ** (attempt + 1)):
                 continue
             return f"request_{error}", None
@@ -151,39 +156,65 @@ def github_headers(token):
 
 
 def collect_repositories(
-    client: httpx.Client, ranked: list[RankedRepo], window: Window, budget: Budget, token: str | None
+    client: httpx.Client, ranked: list[RankedRepo], window: Window, budget: Budget, token: str | None,
+    *, history: RecentGitHub = RecentGitHub(),
 ) -> tuple[list[dict], dict]:
     headers = github_headers(token)
     candidates = []
     outcomes: Counter[str] = Counter()
     pending = ranked[:MAX_REPOS]
-    collection_progress(total=len(pending), processed=0)
+    dedup = {"version": 1, "editions": list(history.editions), "excluded_id": 0, "excluded_link": 0,
+             "rest_requests": 0, "candidate_count": 0, "unscanned": len(pending)}
+
+    def requested():
+        dedup["rest_requests"] += 1
+
+    collection_progress(total=len(pending), processed=0, dedup=dict(dedup))
     for index, repo in enumerate(pending, 1):
         budget.timeout(15)
-        collection_progress(processed=index - 1, attempted=index)
-        outcome, data = fetch_repository(client, repo, budget, headers)
-        outcomes[outcome] += 1
-        collection_progress(processed=index)
-        if data is None:
-            continue
+        completed = False
         try:
-            candidate = candidate_for_repo(repo, data, window)
-        except ValueError:
-            outcomes["ok"] -= 1
-            outcomes["invalid_metadata"] += 1
-            continue
-        if candidate is not None:
-            candidates.append(candidate)
+            if repo.repo_id in history.ids:
+                dedup["excluded_id"] += 1
+                completed = True
+                continue
+            collection_progress(attempted=index)
+            outcome, data = fetch_repository(client, repo, budget, headers, requested)
+            completed = True
+            outcomes[outcome] += 1
+            if data is None:
+                continue
+            url = data.get("html_url")
+            if isinstance(url, str) and repository_url(url) in history.legacy_links:
+                dedup["excluded_link"] += 1
+                continue
+            try:
+                candidate = candidate_for_repo(repo, data, window)
+            except ValueError:
+                outcomes["ok"] -= 1
+                outcomes["invalid_metadata"] += 1
+                continue
+            if candidate is not None:
+                candidates.append(candidate)
+        finally:
+            dedup.update(candidate_count=len(candidates), unscanned=len(pending) - index)
+            collection_progress(processed=index if completed else index - 1, dedup=dict(dedup))
         if len(candidates) == TARGET_REPOS:
             break
-    if ranked and not any(outcomes[key] for key in ("ok", "http_404", "http_410", "repo_id_mismatch")):
+    if dedup["rest_requests"] and not any(outcomes[key] for key in ("ok", "http_404", "http_410", "repo_id_mismatch")):
         reasons = ", ".join(f"{status}={count}" for status, count in sorted(outcomes.items()) if count)
         raise CollectionError(f"GitHub REST 元数据整体不可用（{reasons}）", code="github_unavailable")
+    if pending and dedup["excluded_id"] + dedup["excluded_link"] == len(pending):
+        dedup["result"] = "all_recent"
+    else:
+        dedup["result"] = "filled" if len(candidates) == TARGET_REPOS else "insufficient"
+    collection_progress(dedup=dict(dedup))
     return candidates, {
         "status": "ok" if candidates else "empty",
         "ranked_repositories": len(ranked),
         "queried_repositories": sum(outcomes.values()),
         "lookup_outcomes": {key: count for key, count in sorted(outcomes.items()) if count},
         "eligible_candidates": len(candidates),
+        "dedup": dedup,
         "note": "查询范围内符合条件且有可用元数据的仓库不足 3 个" if len(candidates) < 3 else None,
     }

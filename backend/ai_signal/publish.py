@@ -11,6 +11,7 @@ from .automatic_stages import automatic_directory, run_automatic_stage, stage_er
 from .brief import SECTIONS, Window, utc_text
 from .collection_diagnostics import COLLECTION_ERRORS
 from .file_output import write_text_atomically
+from .github_history import GitHubHistoryConflict
 from .issue_deletion import cleanup_locked, resume_public_deletion
 from .runtime_settings import RuntimeSettings
 from .production import PreparedDraft, prepare_automatic_draft, verified_automatic_artifacts
@@ -20,7 +21,7 @@ from .publication_files import (
 from .render import render_page
 from .storage import (
     initialize, latest_issue_deletion, mark_published, matches_prepared_edition, pending_public_deletion, read_edition, read_published_history,
-    read_section_status, record_run, save_edition,
+    read_section_status, recent_github, record_run, save_edition,
 )
 from .task_records import TaskRecords
 
@@ -60,7 +61,7 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
                     output: Path, staging: Path, *, refresh_page: bool = False,
                     approved: PreparedDraft | None = None,
                     on_published: Callable[[PageMarker], None] | None = None, automatic: bool = False,
-                    scheduled_token: str | None = None, reusable: set[str] | None = None,
+                    scheduled_token: str | None = None, retry_automatic: bool = False,
                     clock: Callable[[], datetime] | None = None, settings: RuntimeSettings | None = None) -> None:
     if pending_public_deletion(db):
         raise ValueError("公开首页有待恢复的删除操作。")
@@ -69,6 +70,7 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
     backups = private / "backups"
     stage = "check"
     automatic_task = None
+    reusable = None
     try:
         page = read_marker(output) if refresh_page else current_publication(db, output)
         latest = db.execute(
@@ -87,21 +89,34 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
             raise ValueError("待补备份的首页标记已变化")
         if new_issue and approved is None:
             directory = automatic_directory(db, settings.path, date_text)
+        edition, stored = read_edition(db, date_text) if new_issue else (None, [])
+        stage = "github_history"
+        history = recent_github(db, date_text) if new_issue else None
+        stale_prepared = history is not None and history.includes_stored(stored)
+        replace_prepared = False
         if automatic and not refresh_page:
             records = TaskRecords(db, date_text, clock=lambda: utc_text(now()))
             if new_issue and latest_date != date_text:
                 task = records.task()
-                if (scheduled_token is None and task is not None and task["initiated_by"] == "automatic"
-                        and db.execute("SELECT 1 FROM editions WHERE edition_date = ?", (date_text,)).fetchone() is None):
-                    reusable = verified_automatic_artifacts(date.fromisoformat(date_text), directory)
-                needs_analysis = needs_automatic_analysis(db, directory, date_text)
-                if reusable is not None:
-                    needs_analysis = "analyze" not in reusable
+                replace_prepared = stale_prepared and (retry_automatic or (
+                    scheduled_token is None and task is not None and task["initiated_by"] == "automatic"
+                    and task["automatic_status"] in ("failed", "interrupted")
+                ))
+                if replace_prepared:
+                    reusable = set()
+                elif edition is None:
+                    reusable = verified_automatic_artifacts(date.fromisoformat(date_text), directory, history)
+                needs_analysis = reusable is not None and "analyze" not in reusable
+                stage = "check"
                 if scheduled_token is None and not records.claim_automatic(needs_analysis=needs_analysis):
                     record_run(db, date_text, started, outcome="skipped_manual")
                     print(f"{date_text} 期由人工处理，已跳过")
                     return
                 automatic_task = records
+                if scheduled_token is not None and needs_analysis:
+                    with db:
+                        if retry_automatic or not records.task()["requested_model"]:
+                            records.model_for_request(refresh=retry_automatic)
             elif not new_issue:
                 task = records.task()
                 if task is not None and task["automatic_status"] is not None:
@@ -110,12 +125,18 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
             if new_issue and latest_date == date_text:
                 raise ValueError("数据库已有该期发布记录，请从备份恢复首页")
             if new_issue and approved is not None:
+                stage = "github_history"
+                if history.includes_draft(approved.items):
+                    raise GitHubHistoryConflict()
+                replace_prepared = stale_prepared
                 stage = "match_prepared"
-                edition, stored = read_edition(db, date_text)
-                if edition is not None and not matches_prepared_edition(
+                if edition is not None and not replace_prepared and not matches_prepared_edition(
                     edition, stored, read_section_status(db, date_text), window, approved.items, approved.section_status,
                 ):
                     raise ValueError("同日数据库准备稿与获批草稿不一致")
+            if stale_prepared and not replace_prepared:
+                stage = "github_history"
+                raise GitHubHistoryConflict()
             if page is not None:
                 stage = "backup" if refresh_page else "backup_previous"
                 snapshot = backup_published(db, output, backups, page)
@@ -123,8 +144,9 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
                     mark_snapshot_status(db, page, "complete")
                 print(f"已核对当前首页备份（{snapshot}）")
             stage = "prepare"
-            edition, stored = read_edition(db, date_text)
-            if edition is None:
+            if refresh_page:
+                edition, stored = read_edition(db, date_text)
+            if edition is None or replace_prepared:
                 if refresh_page:
                     raise ValueError("刷新期次没有对应的 SQLite 数据")
                 def run_stage(name, path, produce):
@@ -139,11 +161,15 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
                     model=automatic_task.task()["requested_model"] if automatic_task else None, reusable=reusable,
                     settings=settings,
                 )
+                stage = "github_history"
+                if approved is None and recent_github(db, date_text).includes_draft(draft.items):
+                    raise GitHubHistoryConflict()
                 stage = "store"
                 if automatic_task is not None:
                     with db:
                         automatic_task.update_automatic("running", stage=stage)
-                save_edition(db, date_text, window, draft.items, section_status=draft.section_status)
+                save_edition(db, date_text, window, draft.items, section_status=draft.section_status,
+                             replace_prepared=replace_prepared)
                 edition, stored = read_edition(db, date_text)
             states = read_section_status(db, date_text)
             if states.keys() != SECTIONS.keys():
@@ -190,7 +216,8 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
                 record_automatic_failure(db, output, date_text, stage, automatic_task,
                                          publication_error_code(error))
             record_run(db, date_text, started, failure_stage=stage,
-                       error=publication_error_code(error) if stage == "collect" or scheduled_token is not None else str(error)[:300])
+                       error=publication_error_code(error) if stage in ("collect", "github_history")
+                       or scheduled_token is not None else str(error)[:300])
         except sqlite3.Error:
             print("发布运行记录写入失败")
         raise PublicationFailure(stage, error) from error

@@ -1,4 +1,5 @@
 import hashlib
+import re
 from pathlib import Path
 
 from .analysis_data import read_json
@@ -24,6 +25,15 @@ def collection_summary(path: Path, edition) -> dict:
         )),
         metadata_status=github["metadata"]["status"],
     )
+    dedup = github.get("dedup")
+    if isinstance(dedup, dict) and type(dedup.get("version")) is int and dedup["version"] == 1:
+        counts = count_fields(dedup, ("excluded_id", "excluded_link", "rest_requests", "candidate_count", "unscanned"))
+        days = dedup.get("editions")
+        result = dedup.get("result")
+        if (len(counts) == 5 and isinstance(days, list) and len(days) <= 3
+                and all(isinstance(day, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day) for day in days)
+                and result in ("all_recent", "insufficient", "filled")):
+            sections["github"]["dedup"] = {"version": 1, "editions": days, "result": result, **counts}
     for name in ("politics", "technology"):
         sections[name].update(count_fields(statuses[name], ("healthy_sources", "failed_sources")))
     return {"sections": sections}

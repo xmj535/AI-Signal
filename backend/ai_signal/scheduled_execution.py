@@ -6,10 +6,7 @@ from uuid import uuid4
 
 from .runtime_settings import RuntimeSettings
 from .brief import Window, utc_text
-from .automatic_stages import automatic_directory
 from .draft_workflow import ActionConflict
-from .model_selection import InvalidModelConfiguration
-from .production import verified_automatic_artifacts
 from .publication_files import (
     PageMarker, PublicationBusy, backup_published, publication_locks,
 )
@@ -259,7 +256,6 @@ class ScheduledExecution(ScheduledPublication):
         day, key = trigger.edition_date, trigger.scheduled_at_utc
         edition = date.fromisoformat(day)
         state = self._state(db)
-        reusable = self._reusable(db, edition) if not first and kind == "production" and state and state.allows_production(day) else None
         records = TaskRecords(db, day, clock=lambda: utc_text(self.clock()))
         invalid_model = trigger.reason if first else None
         publication_token = uuid4().hex if kind == "production" else None
@@ -286,11 +282,6 @@ class ScheduledExecution(ScheduledPublication):
                              reason="already_published" if published else "newer_published")
                 return
             if kind == "production":
-                try:
-                    if reusable is not None and "analyze" not in reusable:
-                        records.model_for_request(refresh=True)
-                except InvalidModelConfiguration as error:
-                    invalid_model = error.code
                 if invalid_model:
                     records.update_automatic("failed", stage="check", error=invalid_model)
                     self._finish(db, key, version, "failed", stage="check", reason=invalid_model)
@@ -304,18 +295,11 @@ class ScheduledExecution(ScheduledPublication):
         workflow = self.workflow
         try:
             run_publication(db, day, Window.for_date(edition), workflow.db_path.parent, workflow.output,
-                            workflow.staging, automatic=True, scheduled_token=publication_token, reusable=reusable,
+                            workflow.staging, automatic=True, scheduled_token=publication_token, retry_automatic=not first,
                             clock=self.clock, settings=RuntimeSettings(workflow.db_path))
         except PublicationFailure as error:
             failure = error
         self._settle(db, trigger, version, failure=failure)
-
-    def _reusable(self, db, edition) -> set[str]:
-        day = edition.isoformat()
-        if db.execute("SELECT 1 FROM editions WHERE edition_date = ?", (day,)).fetchone():
-            return {"collect", "analyze"}
-        root = automatic_directory(db, self.workflow.db_path, day)
-        return verified_automatic_artifacts(edition, root)
 
     def _settle(self, db, trigger, version, *, recover=False, failure=None):
         day, key = trigger.edition_date, trigger.scheduled_at_utc

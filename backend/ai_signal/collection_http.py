@@ -64,9 +64,11 @@ def fetch(
     *,
     max_bytes: int,
     headers: dict[str, str] | None = None,
+    before_send=None,
 ) -> tuple[int, httpx.Headers, bytes]:
     try:
-        return request_bounded(client, "GET", url, budget, max_bytes=max_bytes, headers=headers)
+        return request_bounded(client, "GET", url, budget, max_bytes=max_bytes, headers=headers,
+                               before_send=before_send)
     except httpx.HTTPError as error:
         # HTTP exception details can contain proxy URLs or request credentials.
         raise CollectionError(type(error).__name__) from error

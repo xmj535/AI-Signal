@@ -25,16 +25,29 @@ LATEST = date(2026, 11, 20)
 
 
 def make_candidates(day, path, *, settings=None):
-    original = json.dumps(fixture("candidates.json"), ensure_ascii=False)
+    data = fixture("candidates.json")
+    repo = data["candidates"]["github"][0]
+    identity = fixture_repository_id(day)
+    repo.update(id=f"github:{identity}", repo_id=identity)
+    original = json.dumps(data, ensure_ascii=False)
     dates = {"2026-11-19": str(day - timedelta(days=1)), "2026-11-20": str(day)}
     text = re.sub(r"2026-11-(?:19|20)", lambda match: dates[match[0]], original)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
 
+def fixture_repository_id(day):
+    day = date.fromisoformat(str(day))
+    return 11 if day == LATEST else 1000 + day.toordinal()
+
+
 def make_draft(candidates, output, reply=None, *, model=None, settings=None):
     edition = load_analysis_input(candidates)
-    items, section_status = assemble_brief(reply or fixture("reply.json"), edition)
+    reply = reply or fixture("reply.json")
+    identity = f"github:{fixture_repository_id(edition.edition_date)}"
+    if identity in edition.candidates["github"]:
+        reply = json.loads(json.dumps(reply).replace('"github:11#', f'"{identity}#').replace('"github:11"', f'"{identity}"'))
+    items, section_status = assemble_brief(reply, edition)
     output.write_text(json.dumps({
         **edition.edition_fields(), "items": items, "section_status": section_status,
         **({"model": model} if model is not None else {}),

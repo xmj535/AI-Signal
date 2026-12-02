@@ -32,7 +32,8 @@ from ai_signal.storage import remove_unpublished_issue
 from ai_signal.workbench import create_app
 from test_analysis import USAGE, completion, fixture, four_politics_items, fixture_settings
 from test_draft_workflow import make_draft_with_usage
-from test_publish import make_archive_candidates, make_archive_draft, selection_fixture
+from test_github_dedup import DAY, PREVIOUS, RANKED, model_fixture, offline_collection, repo_fixture
+from test_publish import fixture_repository_id, make_archive_candidates, make_archive_draft, selection_fixture
 
 
 class FixtureTime(datetime):
@@ -54,6 +55,9 @@ def collect(day, path, *, settings=None):
         candidates, _ = selection_fixture()
     if os.environ.get("AI_SIGNAL_UI_DRAFT_REVIEW") and str(day) == "2026-11-22":
         candidates, _ = four_politics_items(candidates, fixture("reply.json"))
+    if str(day) != "2026-11-25":
+        identity = fixture_repository_id(day)
+        candidates["candidates"]["github"][0].update(id=f"github:{identity}", repo_id=identity)
     payload = json.dumps(candidates, ensure_ascii=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(re.sub(r"2026-11-(?:19|20)", lambda match: dates[match[0]], payload), encoding="utf-8")
@@ -70,7 +74,43 @@ def analyze(candidates, output, *, model=None, settings=None):
     return analyze_deepseek(candidates, output, model=model, settings=settings)
 
 
+def github_dedup_fixture(root, scenario):
+    from ai_signal.collection import collect as actual_collect
+
+    workflow = DraftWorkflow(root / "brief.sqlite3", root / "public" / "index.html")
+    workflow.initialize_storage()
+    FixtureTime.offset = timedelta(days=10)
+    app = create_app(workflow, schedule_clock=lambda: FixtureTime.now(UTC))
+
+    def old_collect(day, path, **options):
+        repo_fixture(day, path, number=1, **options)
+
+    with (patch("ai_signal.production.collect", side_effect=old_collect),
+          patch("ai_signal.production.analyze", side_effect=model_fixture)):
+        if scenario == "conflict":
+            workflow.run_task(DAY)
+        publish(PREVIOUS, workflow.db_path, workflow.output)
+
+    ranking = {"full": RANKED, "few": RANKED[:3], "empty": RANKED[:1], "conflict": RANKED[:3]}[scenario]
+    with (offline_collection(ranking), patch("ai_signal.production.collect", side_effect=actual_collect),
+          patch("ai_signal.production.analyze", side_effect=model_fixture)):
+        if scenario != "conflict":
+            workflow.run_task(DAY)
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            with app.extensions["workbench_worker"]:
+                (root / "port.txt").write_text(str(server.server_port), encoding="ascii")
+                try:
+                    sys.stdin.read()
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+
 def main(root):
+    if scenario := os.environ.get("AI_SIGNAL_UI_GITHUB_DEDUP"):
+        return github_dedup_fixture(root, scenario)
     workflow = DraftWorkflow(root / "brief.sqlite3", root / "public" / "index.html")
     auth = None
     if os.environ.get("AI_SIGNAL_UI_AUTH"):
@@ -217,6 +257,10 @@ def main(root):
                                       json={"usage": first if draft_review_calls == 1 else None})
             if draft_review_calls == 4:
                 content["sections"]["politics"]["items"][3]["source_ids"] = ["unknown-source"]
+        if day != "2026-11-25":
+            identity = f"github:{fixture_repository_id(day)}"
+            project = content["sections"]["github"]["items"][0]
+            project.update(candidate_ids=[identity], source_ids=[identity + "#1"])
         if day == "2026-11-20" and model == "deepseek-flash":
             if not throttled:
                 throttled = True

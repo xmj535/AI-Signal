@@ -386,7 +386,8 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
             "ready_for_review", "publish_failed", "restored_publish",
         )
         return render_template("preview.html", issue=issue, can_publish=can_publish, can_regenerate=can_regenerate,
-                               previous_draft=issue["previous_draft"] or issue["version"] != version,
+                               previous_draft=(issue["previous_draft"] or issue["version"] != version
+                                               or (receipt and receipt["error"] == "github_recent_conflict")),
                                preview_version=version,
                                content=content_view(draft.items, draft.section_status),
                                page="preview", page_title="草稿预览")

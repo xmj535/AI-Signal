@@ -9,6 +9,11 @@
   {% elif attempt.status == "running" %}<span data-start="{{ attempt.started }}">{{ elapsed(attempt.started) }}</span>
   {% else %}未知{% endif %}
 {%- endmacro %}
+{% macro github_dedup(dedup) %}
+  <p>近期已刊期次 {{ dedup.editions|join("、") if dedup.editions else "无" }} · ID 排除 {{ dedup.excluded_id }} · 旧链接排除 {{ dedup.excluded_link }} · REST 请求 {{ dedup.rest_requests }} · 候选 {{ dedup.candidate_count }} · 未扫描 {{ dedup.unscanned }}</p>
+  {% if dedup.result == "all_recent" %}<p>扫描范围内项目均已在近期刊出。</p>
+  {% elif dedup.result == "insufficient" %}<p>扫描范围内合格候选不足 5 个。</p>{% endif %}
+{% endmacro %}
 {% set attempt = progress.attempt %}
 {% set kind = progress.kind %}
 {% set metrics = issue.metrics.get(stage, {}) %}
@@ -94,10 +99,11 @@
                   {% if "elapsed_seconds" in progress %} · {{ "%.3f"|format(progress.elapsed_seconds) }} 秒{% endif %}
                   {% if "validated_hours" in progress %} · 已验证 {{ progress.validated_hours }}/{{ progress.expected_hours }} 小时 · {{ progress.attempts }} 次档案尝试
                   {% elif "processed" in progress %} · 已处理 {{ progress.processed }}/{{ progress.total }}{% endif %}
-                  {% if progress.attempted and progress.attempted > progress.processed %} · 已尝试查询 {{ progress.attempted }} 个仓库{% endif %}
+                  {% if not progress.dedup and progress.attempted and progress.attempted > progress.processed %} · 已尝试查询 {{ progress.attempted }} 个仓库{% endif %}
                   {% if "failed" in progress %} · {{ progress.failed }} 个来源失败{% endif %}
                   {% if progress.category %} · {{ sections[progress.category] }}{% endif %}
                   {% if progress.error %}<p>{{ error_labels[progress.error] }}</p>{% endif %}
+                  {% if progress.dedup %}{{ github_dedup(progress.dedup) }}{% endif %}
                   {% if progress.failed_hours %}<ul>{% for hour in progress.failed_hours %}
                     <li>{{ hour.hour }} UTC · {{ hour.attempts }} 次 · {{ error_labels[hour.error] }}</li>
                   {% endfor %}</ul>{% endif %}
@@ -107,6 +113,8 @@
                 </li>
               {% endfor %}
             </ul>
+          {% elif stage == "collect" and record.get("sections", {}).get("github", {}).get("dedup") %}
+            {{ github_dedup(record.sections.github.dedup) }}
           {% elif stage == "validate" and record.get("sections") and not record.get("version") %}
             <p>已复核期次、采集窗口、栏目条数和来源引用。</p>
             <p>{% for key, section in record.sections.items() %}{{ sections[key] }} {{ section.item_count }} 条{% if not loop.last %} · {% endif %}{% endfor %}</p>

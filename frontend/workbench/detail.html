@@ -44,8 +44,8 @@
       </div>
       <div class="detail-actions">
         {% if reviewable %}
-          {% if can_make %}{{ regenerate_button() }}{% endif %}
-          {% if can_make and issue.status == "publish_failed" and receipt.error != "approval_invalid" %}
+          {% if can_make %}{{ regenerate_button(issue) }}{% endif %}
+          {% if can_make and issue.status == "publish_failed" and receipt.error not in ("approval_invalid", "github_recent_conflict") %}
             <form method="post" action="{{ url_for('retry', edition=issue.date, status=issue.return_status, q=search or none) }}">
               <input type="hidden" name="csrf" value="{{ csrf_token() }}">
               <input type="hidden" name="generation" value="{{ issue.generation }}">
@@ -144,7 +144,7 @@
     </div>
   {% endif %}
   {% if issue.published_at or (receipt and issue.status in ("waiting_publish", "publishing", "publish_failed", "restored_publish")) %}
-    <section class="{{ 'alert' if receipt and receipt.error else 'published-summary card' }}" aria-labelledby="publication-heading">
+    <section class="{{ 'alert' if receipt and receipt.error else 'published-summary card' }}{% if receipt and receipt.error == 'github_recent_conflict' %} publication-conflict{% endif %}" aria-labelledby="publication-heading">
       <strong id="publication-heading">发布记录</strong>
       {% set backup = "failed" if issue.current_snapshot_missing else issue.automatic_backup or (receipt.backup_status if receipt else none) %}
       {% set restored_backup = (receipt and receipt.restored) or (issue.automatic_backup and issue.restored) %}

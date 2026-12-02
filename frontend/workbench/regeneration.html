@@ -1,12 +1,14 @@
 {% from "components.html" import icon, dialog_head, cancel_dialog, action_model, model_radios %}
-{% macro regenerate_button() %}
-  <button id="regenerate-draft" class="btn btn-secondary" type="button" data-open-dialog="confirm-regeneration" aria-haspopup="dialog" aria-controls="confirm-regeneration">{{ icon("refresh", "sm") }}重新整理</button>
+{% macro regenerate_button(issue) %}
+  <button id="regenerate-draft" class="btn btn-secondary" type="button" data-open-dialog="confirm-regeneration" aria-haspopup="dialog" aria-controls="confirm-regeneration">{{ icon("refresh", "sm") }}{{ "重新制作" if issue.publication.error == "github_recent_conflict" else "重新整理" }}</button>
 {% endmacro %}
 {% macro regeneration_dialog(issue, search) %}
+  {% set recollect = issue.publication.error == "github_recent_conflict" %}
+  {% set action = "重新制作" if recollect else "重新整理" %}
   <dialog id="confirm-regeneration" aria-labelledby="regeneration-title" aria-describedby="regeneration-impact">
-    {{ dialog_head("regeneration-title", "重新整理 " ~ issue.date ~ " 期 v" ~ issue.version ~ "？") }}
+    {{ dialog_head("regeneration-title", action ~ " " ~ issue.date ~ " 期 v" ~ issue.version ~ "？") }}
     <div class="dialog-body">
-      <p id="regeneration-impact">将复用原有候选，再次调用 AI 整理。只有新草稿通过校验才会增加版本。</p>
+      <p id="regeneration-impact">{{ "将从采集重新开始。新草稿通过校验后须重新审批。" if recollect else "将核对原有候选，再次调用 AI 整理。只有新草稿通过校验才会增加版本。" }}</p>
       <p class="preview-note">上次使用 <strong>{{ model_options.get(issue.previous_model, issue.previous_model or "未知") }}</strong></p>
       {{ action_model("regeneration-model", issue.default_model, form="regeneration-form") }}
     </div>
@@ -16,7 +18,7 @@
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
         <input type="hidden" name="generation" value="{{ issue.generation }}">
         <input type="hidden" name="version" value="{{ issue.version }}">
-        <button class="btn btn-primary" type="submit">确认重新整理</button>
+        <button class="btn btn-primary" type="submit">确认{{ action }}</button>
       </form>
     </div>
   </dialog>
