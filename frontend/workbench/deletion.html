@@ -1,0 +1,23 @@
+{% from "components.html" import dialog_head, cancel_dialog with context %}
+{% macro deletion_title(date) %}删除 {{ date }} 期？{% endmacro %}
+{% macro content(issue) %}
+  <p id="deletion-impact">{% if issue.delete_kind == "archive" %}将从公开简报中移除本期，并删除工作台中的本期记录。{% elif issue.delete_kind == "latest" %}将移除本期。公开首页将显示 {{ issue.delete_fallback }} 期。{% elif issue.delete_kind == "last" %}将移除最后一期。发布新一期前，公开首页将无法访问。{% else %}将删除本期草稿、制作记录和 AI 用量。{% endif %}此操作无法撤销。</p>
+  <p class="detail-feedback" role="status" data-deletion-feedback></p>
+{% endmacro %}
+{% macro confirm(issue, search) %}
+  <form method="post" data-issue-delete
+        data-return-url="{{ url_for('issues', status=issue.return_status, q=search or none) }}"
+        action="{{ url_for('delete_issue', edition=issue.date, status=issue.return_status, q=search or none) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="confirmation" value="{{ issue.delete_token }}">
+    {% set label = "删除并更新公开简报" if issue.delete_kind else "确认删除" %}
+    <button class="btn btn-danger" type="submit" data-delete-label="{{ label }}">{{ label }}</button>
+  </form>
+{% endmacro %}
+{% macro deletion_dialog(issue, search) %}
+  <dialog id="confirm-deletion" aria-labelledby="deletion-title" aria-describedby="deletion-impact" data-deletion-confirmation>
+    {{ dialog_head("deletion-title", deletion_title(issue.date)) }}
+    <div class="dialog-body">{{ content(issue) }}</div>
+    <div class="dialog-actions">{{ cancel_dialog() }}{{ confirm(issue, search) }}</div>
+  </dialog>
+{% endmacro %}

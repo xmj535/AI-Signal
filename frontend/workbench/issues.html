@@ -1,7 +1,21 @@
 {% extends "base.html" %}
 {% from "components.html" import icon, page_head, rows with context %}
 {% block main %}
-  {{ page_head(page_title, "按期次查看制作状态、执行记录与发布结果。") }}
+  {{ page_head(page_title, "按期次查看制作状态、执行记录与发布结果。", allow_create=not public_pending) }}
+  {% for notice in get_flashed_messages() %}<p class="settings-saved" role="status">{{ notice }}</p>{% endfor %}
+  {% for deletion in pending_deletions %}
+    <form class="pending-note" method="post" action="{{ url_for('retry_issue_cleanup', edition=deletion.edition_date, status=selected, q=search or none) }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="operation" value="{{ deletion.id }}">
+      {% if deletion.public_pending %}
+        <span>{{ deletion.edition_date }} 期的公开首页更新待恢复。{{ deletion.public_error or "" }}</span>
+      {% else %}
+        <span>{{ deletion.edition_date }} 期待清理私有产物。{{ {"permission":"请核对文件权限。", "filesystem":"请检查私有目录。", "artifact_changed":"产物发生变化，请先核对。"}.get(deletion.error, "") }}</span>
+      {% endif %}
+      <button type="submit" class="btn btn-secondary btn-small">{{ "重试更新首页" if deletion.public_pending else "重试清理" }}</button>
+    </form>
+  {% endfor %}
+  {% if not public_pending %}
   <section aria-label="筛选期次">
     <div class="toolbar">
       <form class="search" action="{{ url_for('issues') }}" method="get">
@@ -30,4 +44,5 @@
     </div>
   </section>
   {% include "calendar.html" %}
+  {% endif %}
 {% endblock %}

@@ -38,7 +38,7 @@
                 "restored_production":"本期制作等待人工确认。"}.get(bucket, "查看本期处理记录。") }}
             <small>{% if focus.version %}草稿版本 v{{ focus.version }} · {% endif %}{{ {"manual":"手动制作","automatic":"自动制作"}.get(focus.initiated_by, "正式简报") }}</small>
           </div>
-          <a class="btn btn-primary" data-nav href="{{ url_for('preview', edition=focus.date, version=focus.version) if ready else detail_url }}">
+          <a class="btn btn-primary" data-nav href="{{ url_for('preview', edition=focus.date, version=focus.version, generation=focus.generation or none) if ready else detail_url }}">
             {{ "审阅草稿" if ready else {"running":"查看进度", "failed":"查看详情"}.get(bucket, "查看期次") }}{{ icon("arrow", "sm") }}
           </a>
         </div>

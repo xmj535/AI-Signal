@@ -235,6 +235,36 @@ CREATE TABLE IF NOT EXISTS scheduled_restore_actions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS scheduled_restore_pending
     ON scheduled_restore_actions(scheduled_at_utc) WHERE accepted_version IS NULL AND superseded = 0;
+
+CREATE TABLE IF NOT EXISTS issue_deletions (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT UNIQUE NOT NULL,
+    edition_date TEXT NOT NULL,
+    generation TEXT NOT NULL,
+    confirmation TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'complete')),
+    artifacts_json TEXT NOT NULL,
+    retained_legacy INTEGER NOT NULL DEFAULT 0 CHECK (retained_legacy IN (0, 1)),
+    error TEXT,
+    retry_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS issue_deletions_by_edition ON issue_deletions(edition_date);
+CREATE UNIQUE INDEX IF NOT EXISTS issue_deletions_pending
+    ON issue_deletions(edition_date) WHERE status = 'pending';
+CREATE TABLE IF NOT EXISTS published_issue_deletions (
+    id TEXT PRIMARY KEY REFERENCES issue_deletions(id),
+    published_at_utc TEXT NOT NULL,
+    scheduled_token TEXT,
+    old_sha256 TEXT NOT NULL,
+    new_sha256 TEXT,
+    output_path TEXT NOT NULL,
+    committed INTEGER NOT NULL DEFAULT 0 CHECK (committed IN (0, 1)),
+    staging_cleaned INTEGER NOT NULL DEFAULT 0 CHECK (staging_cleaned IN (0, 1)),
+    error TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS published_issue_deletion_in_progress
+    ON published_issue_deletions(committed) WHERE committed = 0;
 """
 
 
@@ -252,6 +282,8 @@ def initialize(db: sqlite3.Connection) -> None:
             ("runs", {"outcome": "TEXT CHECK (outcome IN ('skipped_manual'))"}),
             ("publication_approvals", {"restore_hold": TASK_ACTION_COLUMNS["restore_hold"]}),
             ("production_attempts", {"publication_token": "TEXT"}),
+            ("issue_deletions", {"retained_legacy": "INTEGER NOT NULL DEFAULT 0 CHECK (retained_legacy IN (0, 1))"}),
+            ("published_issue_deletions", {"staging_cleaned": "INTEGER NOT NULL DEFAULT 0 CHECK (staging_cleaned IN (0, 1))"}),
             ("deepseek_requests", {"response_model_reported": "INTEGER NOT NULL DEFAULT 0 CHECK (response_model_reported IN (0, 1))"}),
             ("scheduled_publication_attempts", {"publication_token": "TEXT",
                                                "retry_of_version": "INTEGER CHECK (retry_of_version >= 0)"}),
@@ -284,6 +316,54 @@ def hold_snapshot_actions(db: sqlite3.Connection) -> None:
     db.execute("UPDATE scheduled_restore_actions SET superseded = 1 "
                "WHERE accepted_version IS NULL AND superseded = 0")
     register_scheduled_restores(db)
+
+
+def latest_issue_deletion(db: sqlite3.Connection, day: str):
+    return db.execute("SELECT * FROM issue_deletions WHERE edition_date = ? ORDER BY sequence DESC LIMIT 1",
+                      (day,)).fetchone()
+
+
+def pending_public_deletion(db: sqlite3.Connection):
+    return db.execute("""SELECT swap.*, removal.edition_date
+                         FROM published_issue_deletions AS swap JOIN issue_deletions AS removal USING (id)
+                         WHERE swap.committed = 0""").fetchone()
+
+
+def pending_deletion_cleanups(db, output, *, due=None):
+    return db.execute("""SELECT removal.id, removal.edition_date, removal.error,
+                                swap.committed = 0 AS public_pending, swap.error AS public_error
+                         FROM issue_deletions AS removal
+                         LEFT JOIN published_issue_deletions AS swap USING (id)
+                         WHERE (removal.status = 'pending' OR
+                                (swap.committed = 1 AND swap.staging_cleaned = 0 AND swap.output_path = ?))
+                           AND (? IS NULL OR (COALESCE(swap.committed, 1) = 1 AND removal.retry_at <= ?))
+                         ORDER BY removal.sequence""", (str(output), due, due))
+
+
+def published_editions(db):
+    return dict(db.execute("SELECT edition_date, published_at_utc FROM editions WHERE published_at_utc IS NOT NULL"))
+
+
+def deleted_publication(db, day, published_at):
+    return db.execute("""SELECT swap.* FROM published_issue_deletions AS swap
+                         JOIN issue_deletions AS removal USING (id)
+                         WHERE swap.committed = 1 AND removal.edition_date = ? AND swap.published_at_utc = ?""",
+                      (day, published_at)).fetchone()
+
+
+def remove_unpublished_issue(db: sqlite3.Connection, day: str) -> None:
+    """Remove an already checked issue inside the caller's write transaction."""
+    for table in ("deepseek_requests", "publication_approvals", "verified_drafts"):
+        db.execute(f"DELETE FROM {table} WHERE edition_date = ?", (day,))
+    db.execute("""UPDATE production_tasks SET collect_attempt_id = NULL, analyze_attempt_id = NULL,
+                  validate_attempt_id = NULL WHERE edition_date = ?""", (day,))
+    for table in ("production_attempts", "production_tasks", "runs"):
+        db.execute(f"DELETE FROM {table} WHERE edition_date = ?", (day,))
+    db.execute("DELETE FROM item_sources WHERE item_id IN (SELECT id FROM items WHERE edition_date = ?)", (day,))
+    for table in ("items", "section_status", "editions"):
+        db.execute(f"DELETE FROM {table} WHERE edition_date = ?", (day,))
+    db.execute("""UPDATE scheduled_publications SET status = 'skipped', reason = 'edition_deleted'
+                  WHERE edition_date = ? AND status = 'waiting'""", (day,))
 
 
 def register_scheduled_restores(db: sqlite3.Connection) -> None:

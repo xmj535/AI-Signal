@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -13,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from ai_signal.__main__ import main
+from ai_signal.__main__ import main, publish_main, workbench_main
 from ai_signal.analysis_data import assemble_brief, load_analysis_input
 from ai_signal.publication_files import publication_lock, publication_paths, read_marker, verify_snapshot
 from test_analysis import fixture
@@ -25,9 +26,10 @@ LATEST = date(2026, 11, 20)
 
 def make_candidates(day, path, *, settings=None):
     original = json.dumps(fixture("candidates.json"), ensure_ascii=False)
-    text = original.replace("2026-11-19", (day - timedelta(days=1)).isoformat())
+    dates = {"2026-11-19": str(day - timedelta(days=1)), "2026-11-20": str(day)}
+    text = re.sub(r"2026-11-(?:19|20)", lambda match: dates[match[0]], original)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text.replace("2026-11-20", day.isoformat()), encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
 
 
 def make_draft(candidates, output, reply=None, *, model=None, settings=None):
@@ -158,7 +160,9 @@ class PublishTests(unittest.TestCase):
         self.assertIn("发布时间（北京时间）", text)
         self.assertNotIn("第 42 期 · 演示样例", text)
         self.assertNotIn("TensorRT-LLM MicroKernel", text)
-        self.assertTrue((self.private / "editions" / str(LATEST) / "analysis.json").is_file())
+        analysis = self.analyze.call_args.args[1]
+        self.assertTrue(analysis.is_relative_to(self.private / "automatic" / self.db.name))
+        self.assertTrue(analysis.is_file())
         self.assertEqual(list(self.output.parent.iterdir()), [self.output])
         self.assertEqual(verify_snapshot(self.snapshot()), marker)
         self.assertEqual(self.succeeds(), marker)
@@ -167,6 +171,37 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT COUNT(*) FROM editions"), [(1,)])
         self.collect.assert_called_once()
         self.analyze.assert_called_once()
+
+    def test_cli_and_workbench_reject_public_root_overlapping_automatic_artifacts_before_writes(self):
+        with patch("ai_signal.workbench.create_app", side_effect=AssertionError("startup must reject the path")):
+            for relative in (".", "automatic", "automatic/brief.sqlite3/nested", "editions",
+                             "public/../automatic"):
+                with self.subTest(public_root=relative):
+                    output = self.private / relative / "index.html"
+                    args = ["--db", str(self.db), "--output", str(output)]
+                    for command, options in ((publish_main, ["--date", str(LATEST)]), (workbench_main, [])):
+                        stderr = io.StringIO()
+                        with redirect_stderr(stderr):
+                            self.assertEqual(command([*args, *options]), 1)
+                        self.assertIn("必须", stderr.getvalue())
+                        self.assertFalse(self.private.exists())
+                        self.assertEqual(list(self.root.iterdir()), [])
+        self.collect.assert_not_called()
+        self.analyze.assert_not_called()
+
+    def test_rejects_resolved_automatic_directory_alias(self):
+        self.private.mkdir()
+        public = self.output.parent
+        public.mkdir()
+        alias = self.private / "automatic"
+        try:
+            alias.symlink_to(public, target_is_directory=True)
+        except OSError:
+            self.skipTest("该账户无法创建符号链接")
+        with self.assertRaisesRegex(ValueError, "公开目录必须与私有自动制作产物目录分开"):
+            publication_paths(self.db, self.output)
+        self.assertEqual(list(public.iterdir()), [])
+        self.assertTrue(alias.is_symlink())
 
     @unittest.skipUnless(os.name == "posix", "POSIX publication permissions")
     def test_atomic_publication_grants_read_only_on_the_public_page(self):

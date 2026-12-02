@@ -208,6 +208,8 @@ export function initializeIssue(layer, syncCounts) {
     const incoming = next.querySelector('.page-layer[data-page="detail"]');
     const revision = incoming?.querySelector("[data-view-edition]")?.dataset.revision;
     if (!revision) throw new Error("Missing detail revision");
+    if (layer.querySelector("#confirm-deletion[open]") ||
+        incoming.querySelector("[data-view-edition]").dataset.generation !== heading().dataset.generation) return;
     if (revision === heading().dataset.revision) {
       syncCounts(next);
       return;

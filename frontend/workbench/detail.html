@@ -2,17 +2,27 @@
 {% from "components.html" import icon, chip, action_model, creation_model with context %}
 {% from "diagnostics.html" import total_tokens with context %}
 {% from "regeneration.html" import regenerate_button, regeneration_dialog, switch_retry_dialog %}
+{% from "deletion.html" import deletion_dialog with context %}
 {% block main %}
   {% set receipt = issue.publication %}
   {% set latest_analysis = issue.latest.get("analyze") %}
   {% set diagnostics = (latest_analysis.summary or {}) if latest_analysis else {} %}
   {% set reviewable = issue.status in ("ready_for_review", "publish_failed", "restored_publish") %}
-  {% set switch_retry = can_make and issue.initiated_by != "automatic" and issue.status in ("failed", "interrupted") and issue.reusable_analysis and issue.previous_model %}
+  {% set failed = issue.status in ("failed", "interrupted") %}
+  {% set manual_retry = can_make and issue.initiated_by != "automatic" and failed %}
+  {% set switch_retry = manual_retry and issue.reusable_analysis and issue.previous_model %}
+  {% set missing_draft = failed and not issue.version %}
   {% set origin = {"automatic":"自动", "manual":"手动"}.get(issue.initiated_by) %}
   <div class="detail-top">
-    <a id="back-to-issues" class="back-link" data-nav href="{{ url_for('issues', q=search or none) }}">{{ icon("back", "sm") }}返回期次列表</a>
+    <div class="detail-toolbar" data-detail-region="toolbar">
+      <a id="back-to-issues" class="back-link" data-nav href="{{ url_for('issues', status=issue.return_status, q=search or none) }}">{{ icon("back", "sm") }}返回期次列表</a>
+      {% if issue.delete_token %}
+        <a id="delete-issue" class="btn btn-quiet" data-open-dialog="confirm-deletion" aria-haspopup="dialog" aria-controls="confirm-deletion"
+           href="{{ url_for('delete_issue', edition=issue.date, status=issue.return_status, q=search or none) }}">删除期次</a>
+      {% endif %}
+    </div>
     <div id="issue-heading" class="page-head" tabindex="-1" aria-labelledby="issue-title issue-status"
-         data-view-edition="{{ issue.date }}" data-revision="{{ issue.revision }}" data-detail-region="heading" data-scroll-anchor
+         data-view-edition="{{ issue.date }}" data-generation="{{ issue.generation }}" data-revision="{{ issue.revision }}" data-detail-region="heading" data-scroll-anchor
          {% if issue.status in ("running", "waiting_publish", "publishing") or issue.pending
                or (issue.status == "published" and receipt and not receipt.restored
                    and receipt.backup_status in ("queued", "running"))
@@ -28,44 +38,53 @@
         {% if issue.pending %}
           <p class="pending-note subtle" role="status">{{ {"start":"正在制作简报", "retry":"正在重试", "regenerate":"正在重新整理"}.get(issue.pending) }}。关闭本页后，工作台仍会继续执行。</p>
         {% endif %}
+        {% if issue.delete_reason %}
+          <p class="pending-note subtle">{{ issue.delete_reason }}</p>
+        {% endif %}
       </div>
       <div class="detail-actions">
         {% if reviewable %}
           {% if can_make %}{{ regenerate_button() }}{% endif %}
           {% if can_make and issue.status == "publish_failed" and receipt.error != "approval_invalid" %}
-            <form method="post" action="{{ url_for('retry', edition=issue.date, q=search or none) }}">
+            <form method="post" action="{{ url_for('retry', edition=issue.date, status=issue.return_status, q=search or none) }}">
               <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="generation" value="{{ issue.generation }}">
               <input type="hidden" name="version" value="{{ receipt.version }}">
               <button id="retry-publication" class="btn btn-secondary" type="submit">{{ icon("refresh", "sm") }}重试发布</button>
             </form>
           {% endif %}
-          <a id="preview-draft" class="btn btn-primary" data-nav href="{{ url_for('preview', edition=issue.date, version=issue.version, q=search or none) }}">{{ icon("file", "sm") }}预览草稿</a>
+          <a id="preview-draft" class="btn btn-primary" data-nav href="{{ url_for('preview', edition=issue.date, version=issue.version, generation=issue.generation or none, status=issue.return_status, q=search or none) }}">{{ icon("file", "sm") }}预览草稿</a>
         {% elif issue.status == "published" %}
-          {% if receipt and (receipt.restored or receipt.backup_status == "failed") %}
-            <form method="post" action="{{ url_for('retry', edition=issue.date, q=search or none) }}">
+          {% if receipt and (receipt.restored or receipt.backup_status == "failed" or issue.current_snapshot_missing) %}
+            <form method="post" action="{{ url_for('retry', edition=issue.date, status=issue.return_status, q=search or none) }}">
               <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="generation" value="{{ issue.generation }}">
               <input type="hidden" name="version" value="{{ receipt.version }}">
               <button id="retry-backup" class="btn btn-primary" type="submit">{{ "确认补备份" if receipt.restored else "重试备份" }}</button>
             </form>
           {% endif %}
           <a id="view-published" class="btn btn-secondary" data-nav href="{{ url_for('published_brief', edition=issue.date, q=search or none) }}">{{ icon("file", "sm") }}查看简报</a>
         {% elif can_make and issue.status == "restored_production" and issue.initiated_by != "automatic" %}
-          <form method="post" action="{{ url_for('resume_restored', edition=issue.date, q=search or none) }}">
+          <form method="post" action="{{ url_for('resume_restored', edition=issue.date, status=issue.return_status, q=search or none) }}">
             <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="generation" value="{{ issue.generation }}">
             <button id="resume-production" class="btn btn-primary" type="submit">确认继续制作</button>
           </form>
-        {% elif can_make and issue.initiated_by != "automatic" and issue.status in ("failed", "interrupted") %}
-          <form class="model-action" data-detail-submit method="post" action="{{ url_for('retry', edition=issue.date, q=search or none) }}">
+        {% elif manual_retry %}
+          <form class="model-action detail-retry" data-detail-submit method="post" action="{{ url_for('retry', edition=issue.date, status=issue.return_status, q=search or none) }}">
             <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="generation" value="{{ issue.generation }}">
             <input type="hidden" name="attempts" value="{{ issue.attempts|length }}">
             {% if issue.reusable_analysis %}<p class="model-config-note">优先复用已有整理结果。</p>
             {% else %}{{ action_model("retry-model", issue.default_model) }}{% endif %}
             <button id="retry-production" class="btn btn-primary" type="submit">{{ icon("refresh", "sm") }}重试制作</button>
+            {% if missing_draft %}<p class="detail-draft-note subtle">暂无已校验草稿</p>{% endif %}
           </form>
           {% if switch_retry %}<button id="switch-retry-model" class="btn btn-secondary" type="button" data-open-dialog="confirm-model-switch" aria-haspopup="dialog" aria-controls="confirm-model-switch">换模型重新整理</button>{% endif %}
         {% elif can_make and issue.initiated_by != "automatic" and issue.status in ("missing", "queued") and not issue.pending %}
-          <form class="model-action" method="post" action="{{ url_for('start', q=search or none) }}">
+          <form class="model-action" method="post" action="{{ url_for('start', status=issue.return_status, q=search or none) }}">
             <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="generation" value="{{ issue.generation }}">
             <input type="hidden" name="date" value="{{ issue.date }}">
             {{ creation_model("start-model", issue.default_model) }}
             <button id="start-production" class="btn btn-primary" type="submit"{% if not issue.default_model.model %} disabled{% endif %}>{{ icon("plus", "sm") }}开始制作</button>
@@ -74,15 +93,16 @@
           <a class="btn btn-secondary" id="show-progress" href="#stages-heading">{{ icon("clock", "sm") }}{{ "发布进行中" if issue.status in ("waiting_publish","publishing") else "制作进行中" }}</a>
         {% endif %}
         {% if issue.previous_draft %}
-          <a id="preview-previous-draft" class="btn btn-secondary" data-nav href="{{ url_for('preview', edition=issue.date, version=issue.version, q=search or none) }}">{{ icon("file", "sm") }}只读预览上次草稿 v{{ issue.version }}</a>
-        {% elif issue.status in ("failed", "interrupted") and not issue.version %}
-          <span class="subtle">暂无已校验草稿</span>
+          <a id="preview-previous-draft" class="btn btn-secondary" data-nav href="{{ url_for('preview', edition=issue.date, version=issue.version, generation=issue.generation or none, status=issue.return_status, q=search or none) }}">{{ icon("file", "sm") }}只读预览上次草稿 v{{ issue.version }}</a>
+        {% elif missing_draft and not manual_retry %}
+          <p class="detail-draft-note subtle">暂无已校验草稿</p>
         {% endif %}
         <a id="jump-to-statistics" class="link-action statistics-jump" href="#statistics-heading">制作数据</a>
       </div>
     </div>
   </div>
   <div data-detail-region="dialogs">
+    {% if issue.delete_token %}{{ deletion_dialog(issue, search) }}{% endif %}
     {% if can_make and reviewable %}{{ regeneration_dialog(issue, search) }}{% endif %}
     {% if switch_retry %}{{ switch_retry_dialog(issue, search) }}{% endif %}
   </div>
@@ -126,12 +146,12 @@
   {% if issue.published_at or (receipt and issue.status in ("waiting_publish", "publishing", "publish_failed", "restored_publish")) %}
     <section class="{{ 'alert' if receipt and receipt.error else 'published-summary card' }}" aria-labelledby="publication-heading">
       <strong id="publication-heading">发布记录</strong>
-      {% set backup = issue.automatic_backup or (receipt.backup_status if receipt else none) %}
+      {% set backup = "failed" if issue.current_snapshot_missing else issue.automatic_backup or (receipt.backup_status if receipt else none) %}
       {% set restored_backup = (receipt and receipt.restored) or (issue.automatic_backup and issue.restored) %}
       {% if issue.published_at %}<span>原发布时间 <time datetime="{{ issue.published_at }}">{{ display_time(issue.published_at, seconds=true) }}</time>（北京时间）</span>{% endif %}
       {% if receipt %}<span>已确认草稿 v{{ receipt.version }} · {{ display_time(receipt.approved_at_utc) }}</span>{% endif %}
       {% if backup %}<span>备份 {{ "等待确认" if restored_backup and backup != "complete" else {"queued":"待补", "running":"进行中", "failed":"待补", "complete":"已完成"}[backup] }}</span>{% endif %}
-      {% if issue.automatic_backup and (issue.automatic_backup in ("queued", "failed") or (restored_backup and issue.automatic_backup != "complete")) %}<span>可重跑该期 publish 补齐。</span>{% endif %}
+      {% if (issue.current_snapshot_missing and not receipt) or (issue.automatic_backup and (backup in ("queued", "failed") or (restored_backup and backup != "complete"))) %}<span>可重跑该期 publish 补齐。</span>{% endif %}
       {% if receipt and receipt.failure_stage %}<span>失败阶段 · {{ publish_stage_labels.get(receipt.failure_stage, "发布检查") }}</span>{% endif %}
       {% if receipt and receipt.error %}<p role="status">{{ error_labels[receipt.error] }}</p>{% endif %}
     </section>

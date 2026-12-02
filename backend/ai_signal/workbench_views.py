@@ -81,6 +81,7 @@ SCHEDULE_REASONS = {
     "manual_task": "同期已由人工处理，沿用草稿与人工审批。",
     "automatic_task": "同期已有 CLI 自动任务。",
     "already_scheduled": "同期已有定时触发领取。",
+    "edition_deleted": "对应期次已删除，原定时触发不会补跑。",
     "already_published": "该期已正式发布。",
     "newer_published": "已有更新期次正式发布。",
     "day_elapsed": "已跨过计划当天，触发过期。",

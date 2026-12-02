@@ -314,6 +314,31 @@ class WorkbenchAuthTest(TestCase):
         for value in (b"data-page=", b"aisignal-demo", self.password.encode(), self.seed.encode()):
             self.assertNotIn(value, content)
 
+    def test_public_delete_requires_session_origin_and_csrf(self):
+        from datetime import date
+        from test_publish import make_candidates, make_draft
+        app = self.app()
+        flow = DraftWorkflow(self.db, self.output)
+        day = date(2026, 11, 20)
+        with (patch("ai_signal.production.collect", side_effect=make_candidates),
+              patch("ai_signal.production.analyze", side_effect=make_draft)):
+            flow.run_task(day)
+        url = f"/issues/{day}/delete"
+        with app.test_client() as client:
+            self.assertEqual(client.post(url, base_url=self.host).status_code, 303)
+            self.web_password(client, url)
+            self.assertEqual(client.get(url, base_url=self.host).status_code, 302)
+            self.post(client, "/login/verify", code=self.code())
+            confirm = client.get(url, base_url=self.host)
+            token = re.search(rb'name="confirmation" value="([^"]+)"', confirm.data)[1].decode()
+            self.assertEqual(client.post(url, base_url=self.host, data={"confirmation": token},
+                                         headers={"Origin": self.host}).status_code, 403)
+            self.assertEqual(client.post(url, base_url=self.host, data={
+                "csrf": self.csrf(client), "confirmation": token,
+            }, headers={"Origin": "https://unrelated.example.test"}).status_code, 403)
+            self.assertEqual(self.post(client, url, confirmation=token).status_code, 303)
+            self.assertEqual(client.get(url, base_url=self.host).status_code, 404)
+
     def test_background_requests_never_renew_session(self):
         app = self.app()
         with app.test_client() as client:

@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -9,13 +11,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .brief import SECTIONS, Window, utc_text
-from .storage import hold_snapshot_actions, read_section_status
+from .storage import hold_snapshot_actions, pending_public_deletion, published_editions, read_section_status
 
 
 PAGE_META = re.compile(r'<meta name="(ai-signal-edition|ai-signal-published-at)" content="([^"]+)">')
 SCHEDULE_META = re.compile(r'<meta name="ai-signal-scheduled-token" content="([^"]*)">')
 SNAPSHOT_FILES = {"index.html", "ai_signal.sqlite3"}
 BACKUP_LIMIT = 7
+SNAPSHOT_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})(?:-[0-9a-f]{64})?")
 
 if os.name == "nt":
     import msvcrt
@@ -60,6 +63,11 @@ def publication_paths(db_path: Path, output: Path) -> tuple[Path, Path, Path]:
         raise ValueError("正式数据库必须独立，且位于公开目录之外")
     if output.is_relative_to(db_path.parent / "credentials") or output.is_relative_to(Path("dist").resolve()):
         raise ValueError("正式输出必须与演示和凭据目录分开")
+    public_root = output.parent
+    for directory in ("automatic", "editions"):
+        artifacts = (db_path.parent / directory).resolve()
+        if public_root.is_relative_to(artifacts) or artifacts.is_relative_to(public_root):
+            raise ValueError("公开目录必须与私有自动制作产物目录分开")
     staging = output.parent.with_name(f".{output.parent.name}-staging")
     return db_path, output, staging
 
@@ -118,29 +126,98 @@ def checked_page_marker(db: sqlite3.Connection, output: Path) -> tuple[PageMarke
     return marker, recorded
 
 
-def verify_snapshot(directory: Path) -> PageMarker:
-    marker = read_marker(directory / "index.html")
-    if marker is None:
-        raise ValueError("备份缺少首页")
+@dataclass(frozen=True)
+class PageEvidence:
+    marker: PageMarker
+    sha256: str
+    publications: dict[str, str]
+
+    def matches(self, other: "PageEvidence") -> bool:
+        return (self.marker.matches_artifact(other.marker) and self.sha256 == other.sha256
+                and self.publications == other.publications)
+
+
+def page_evidence(content: bytes, *, legacy_publications=None) -> PageEvidence:
+    page = content.decode("utf-8")
+    marker = page_marker(page)
+    if "const edition = " not in page and legacy_publications is not None:
+        return PageEvidence(marker, hashlib.sha256(content).hexdigest(), legacy_publications)
+    try:
+        payload = json.JSONDecoder().raw_decode(page.split("const edition = ", 1)[1])[0]
+        issues = (payload, *payload.get("history", []))
+        dates = {issue["date"]: utc_text(datetime.fromisoformat(issue["published_at_local"])) for issue in issues}
+        if len(dates) != len(issues) or payload["date"] != marker.edition_date or dates[marker.edition_date] != marker.published_at:
+            raise ValueError
+    except (AttributeError, ValueError, KeyError, IndexError, TypeError) as error:
+        raise ValueError("正式首页与期次集合或时间不一致") from error
+    return PageEvidence(marker, hashlib.sha256(content).hexdigest(), dates)
+
+
+def snapshot_evidence(directory: Path) -> PageEvidence:
+    if directory.is_symlink() or any((directory / name).is_symlink() for name in SNAPSHOT_FILES):
+        raise ValueError("备份路径包含链接")
     db_path = directory / "ai_signal.sqlite3"
     with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or db.execute(
             "PRAGMA foreign_key_check"
         ).fetchall():
             raise ValueError("备份数据库完整性校验失败")
-        latest = db.execute(
-            """SELECT edition_date, published_at_utc FROM editions
-               WHERE published_at_utc IS NOT NULL ORDER BY edition_date DESC LIMIT 1"""
-        ).fetchone()
-        if latest != (marker.edition_date, marker.published_at):
-            raise ValueError("备份数据库与首页的期次或发布时间不一致")
-    return marker
+        publications = published_editions(db)
+    evidence = page_evidence((directory / "index.html").read_bytes(), legacy_publications=publications)
+    if (not publications or max(publications) != evidence.marker.edition_date
+            or publications.get(evidence.marker.edition_date) != evidence.marker.published_at
+            or publications != evidence.publications):
+        raise ValueError("备份数据库与首页的期次或发布时间不一致")
+    return evidence
 
 
-def trim_snapshots(root: Path) -> None:
-    completed = []
+def verify_snapshot(directory: Path) -> PageMarker:
+    return snapshot_evidence(directory).marker
+
+
+def snapshot_directories(root: Path, day: str | None = None):
+    if not root.exists():
+        return
     for directory in sorted(root.iterdir()):
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", directory.name) or not directory.is_dir():
+        match = SNAPSHOT_NAME.fullmatch(directory.name)
+        if match and (day is None or day == match[1]):
+            yield directory
+
+
+def find_snapshot(root: Path, marker: PageMarker, *, current: PageEvidence | None = None) -> Path | None:
+    """Historical lookups match the publication identity; current lookups match the whole page."""
+    for directory in snapshot_directories(root, marker.edition_date):
+        try:
+            evidence = snapshot_evidence(directory)
+        except (OSError, ValueError, sqlite3.Error):
+            continue
+        if current:
+            matches = current.matches(evidence)
+        else:
+            matches = marker == evidence.marker and (marker.scheduled_token is None or marker.matches_artifact(evidence.marker))
+        if matches:
+            return directory
+    return None
+
+
+def current_page_evidence(db, output, marker) -> PageEvidence:
+    dates = published_editions(db)
+    evidence = page_evidence(output.read_bytes(), legacy_publications=dates)
+    if (not marker.matches_artifact(evidence.marker) or dates != evidence.publications
+            or dates.get(marker.edition_date) != marker.published_at or max(dates) != marker.edition_date):
+        raise ValueError("正式库的发布记录与公开首页不一致")
+    return evidence
+
+
+def publication_snapshot(db, output, root, marker, *, current):
+    evidence = current_page_evidence(db, output, marker) if current else None
+    return find_snapshot(root, marker, current=evidence)
+
+
+def trim_snapshots(root: Path, current_day: str | None = None) -> None:
+    completed = {}
+    for directory in snapshot_directories(root):
+        if not directory.is_dir():
             continue
         if directory.resolve().parent != root.resolve() or directory.is_symlink():
             continue
@@ -153,21 +230,29 @@ def trim_snapshots(root: Path) -> None:
             marker = verify_snapshot(directory)
         except (OSError, ValueError, sqlite3.Error):
             continue
-        if marker.edition_date == directory.name:
-            completed.append(directory)
-    for expired in completed[:-BACKUP_LIMIT]:
-        for filename in SNAPSHOT_FILES:
-            (expired / filename).unlink()
-        expired.rmdir()
+        if marker.edition_date == SNAPSHOT_NAME.fullmatch(directory.name)[1]:
+            completed.setdefault(marker.edition_date, []).append(directory)
+    keep = sorted(set(completed) - {current_day})[-(BACKUP_LIMIT - 1 if current_day else BACKUP_LIMIT):]
+    for day in set(completed) - {*keep, current_day}:
+        for expired in completed[day]:
+            for filename in SNAPSHOT_FILES:
+                (expired / filename).unlink()
+            expired.rmdir()
 
 
 def backup_published(db: sqlite3.Connection, output: Path, root: Path, marker: PageMarker) -> Path:
+    if pending_public_deletion(db):
+        raise ValueError("公开首页有待恢复的删除操作，暂不能生成快照。")
+    current = current_page_evidence(db, output, marker)
     root.mkdir(parents=True, exist_ok=True)
-    snapshot = root / marker.edition_date
-    if snapshot.exists():
-        if not marker.matches_artifact(verify_snapshot(snapshot)):
-            raise ValueError("现有备份的期次或发布时间与正式首页不一致")
-    else:
+    snapshot = find_snapshot(root, marker, current=current)
+    if snapshot is None:
+        snapshot = root / marker.edition_date
+        if os.path.lexists(snapshot):
+            verify_snapshot(snapshot)
+            snapshot = root / f"{marker.edition_date}-{current.sha256}"
+            if os.path.lexists(snapshot):
+                raise ValueError("同一首页摘要的备份证据不一致")
         with TemporaryDirectory(prefix=".pending-", dir=root) as temporary:
             staged = Path(temporary) / "snapshot"
             staged.mkdir()
@@ -176,8 +261,8 @@ def backup_published(db: sqlite3.Connection, output: Path, root: Path, marker: P
                 db.backup(target)
                 with target:
                     hold_snapshot_actions(target)
-            if not marker.matches_artifact(verify_snapshot(staged)):
+            if not current.matches(snapshot_evidence(staged)):
                 raise ValueError("备份校验结果与正式首页不一致")
             staged.rename(snapshot)
-    trim_snapshots(root)
+    trim_snapshots(root, marker.edition_date)
     return snapshot

@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from shutil import copyfile
 from tempfile import mkdtemp
 from threading import Thread
 from unittest.mock import patch
@@ -76,6 +77,32 @@ def build(output):
     (output / "public" / "snapshot.html").write_bytes(oldest.read_bytes())
     assert not payload(oldest.read_text(encoding="utf-8"))["history"]
     print("四期发布、零额外采集/整理刷新、原发布时间和单文件快照检查通过。", flush=True)
+    build_deletion_pages(database, public)
+
+
+def build_deletion_pages(database, public):
+    from ai_signal.draft_workflow import DraftWorkflow
+    from ai_signal.workbench import create_app
+
+    root = public.parent.parent / "deletion-fixture"
+    db = root / "private" / database.name
+    index = root / "public" / "index.html"
+    db.parent.mkdir(parents=True)
+    index.parent.mkdir()
+    copyfile(database, db)
+    copyfile(public, index)
+    app = create_app(DraftWorkflow(db, index))
+    with app.test_client() as client:
+        for day, name in ((EMPTY_TECH, "after-archive"), (LATEST, "after-fallback")):
+            target = f"/issues/{day}/delete"
+            confirmation = client.get(target)
+            assert confirmation.status_code == 200, confirmation.get_data(as_text=True)
+            token = re.search(rb'name="confirmation" value="([^"]+)"', confirmation.data)[1].decode()
+            with client.session_transaction() as session:
+                csrf = session["csrf"]
+            result = client.post(target, data={"csrf": csrf, "confirmation": token})
+            assert result.status_code == 303, result.get_data(as_text=True)
+            copyfile(index, public.parent / f"{name}.html")
 
 
 def payload(markup):
@@ -417,6 +444,21 @@ def browser_suite(output, args, url=None):
             page.on("pageerror", lambda error: errors.append(str(error)))
             historical_supplement(page, output / "public", generated, data, target_url)
             content_sizes(page, output / "public", generated, data, target_url)
+        for width in (1440, 390):
+            with browser.new_context(**settings, offline=file_scheme, viewport={"width":width,"height":844 if width==390 else 900}) as context:
+                page = context.new_page()
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                for name, removed in (("after-archive", EMPTY_TECH), ("after-fallback", str(LATEST))):
+                    path = output / "public" / f"{name}.html"
+                    address = target_url(path)
+                    remaining = payload(path.read_text(encoding="utf-8"))
+                    assert remaining["date"] == (str(LATEST) if name == "after-archive" else "2026-11-20")
+                    assert EMPTY_TECH not in {issue["date"] for issue in remaining["history"]}
+                    for route, title in ROUTES.items():
+                        visit(page, address, route, title)
+                    screenshot(page, output / f"{width}-{name}-archive.png")
+                    visit(page, address, f"issue?date={removed}&item=1", "404")
+                    screenshot(page, output / f"{width}-{name}-missing-link.png")
         with browser.new_context(**{**settings, "reduced_motion":"no-preference"},
                                  viewport={"width":1440,"height":900}) as context:
             page=context.new_page()

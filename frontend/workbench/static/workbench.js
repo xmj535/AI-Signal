@@ -122,7 +122,10 @@ function applyFilter(key, updateHistory = false, animate = false) {
   }
   let last;
   for (const row of layer.querySelectorAll(".edition-row")) {
-    row.href = withSearch(row.href, query);
+    const destination = withSearch(row.href, query);
+    if (key === "all") destination.searchParams.delete("status");
+    else destination.searchParams.set("status", key);
+    row.href = destination;
     row.hidden = (key !== "all" && row.dataset.bucket !== key) || !row.dataset.date.includes(query);
     row.classList.remove("last-visible");
     if (!row.hidden) last = row;
@@ -339,6 +342,10 @@ document.addEventListener("click", event => {
   }
   const opener = event.target.closest("[data-open-dialog]");
   if (opener) {
+    if (opener.matches("a")) {
+      if (!ordinaryClick(event, opener)) return;
+      event.preventDefault();
+    }
     const dialog = document.getElementById(opener.dataset.openDialog);
     if (dialog.matches(".create-dialog")) {
       showCalendar(dialog, opener);
@@ -389,8 +396,48 @@ document.addEventListener("input", event => {
     }
   }
 });
+function resetDeletion(form) {
+  form.removeAttribute("aria-busy");
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = false;
+  button.textContent = button.dataset.deleteLabel;
+}
+
+async function submitDeletion(form) {
+  if (form.getAttribute("aria-busy") === "true") return;
+  const feedback = form.closest("[data-deletion-confirmation]").querySelector("[data-deletion-feedback]");
+  const button = form.querySelector("button[type=submit]");
+  form.setAttribute("aria-busy", "true");
+  feedback.textContent = "";
+  button.disabled = true;
+  button.textContent = "正在删除…";
+  let navigating = false;
+  try {
+    const response = await workbenchFetch(form.action, {
+      method: "POST", body: new URLSearchParams(new FormData(form)),
+      headers: {Accept: "application/json"}, cache: "no-store", redirect: "manual",
+    }, "action");
+    if (response.type === "opaqueredirect") {
+      navigating = true;
+      location.assign(form.dataset.returnUrl);
+      return;
+    }
+    const result = await response.json().catch(() => ({}));
+    feedback.textContent = (result.error || "暂时无法确认删除结果。") + " 请刷新期次后再操作。";
+  } catch (error) {
+    if (error.name !== "AbortError") feedback.textContent = "暂时无法确认删除结果，请刷新期次后再操作。";
+  } finally {
+    if (!navigating) resetDeletion(form);
+  }
+}
+
 document.addEventListener("submit", event => {
   const form = event.target;
+  if (form.matches("[data-issue-delete]")) {
+    event.preventDefault();
+    submitDeletion(form);
+    return;
+  }
   if (!form.matches("[data-saved-model]")) return;
   if (form.dataset.saving === "true" || form.elements.model.value === form.dataset.savedModel) {
     event.preventDefault();
@@ -400,6 +447,9 @@ document.addEventListener("submit", event => {
   updateModelSettings(form);
 });
 window.addEventListener("pageshow", () => {
+  for (const form of document.querySelectorAll('[data-issue-delete][aria-busy="true"]')) {
+    resetDeletion(form);
+  }
   const form = view().querySelector("[data-saved-model]");
   if (!form) return;
   delete form.dataset.saving;

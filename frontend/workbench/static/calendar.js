@@ -50,9 +50,10 @@ function configure(dialog, reduced, openIssue) {
   let closed;
   let latest;
   let dates;
+  let generations, cleaning;
   let minimum;
   let maximum;
-  const eligible = iso => dates.has(iso) || (iso <= closed && (!latest || iso > latest));
+  const eligible = iso => dates.has(iso) || (!cleaning.has(iso) && iso <= closed && (!latest || iso > latest));
   let month;
   let focusDate;
   let animation;
@@ -70,6 +71,7 @@ function configure(dialog, reduced, openIssue) {
     const exists = dates.has(iso);
     const valid = eligible(iso);
     field.value = iso;
+    form.elements.generation.value = generations[iso] || "";
     get("newDateDisplay").textContent = iso.slice(0, 4) === today.slice(0, 4)
       ? (day.getUTCMonth() + 1) + " 月 " + day.getUTCDate() + " 日" : dateLabel(iso);
     get("newDateMeta").textContent = [weekdays[day.getUTCDay()], iso === today ? "今天" : "",
@@ -83,7 +85,8 @@ function configure(dialog, reduced, openIssue) {
     }
     const reason = get("createReason");
     reason.hidden = valid;
-    reason.textContent = valid ? "" : iso > closed ? "该期尚未到北京时间 08:00 截止点。"
+    reason.textContent = valid ? "" : cleaning.has(iso) ? "该期私有产物待清理。"
+      : iso > closed ? "该期尚未到北京时间 08:00 截止点。"
       : "新建期次须晚于最新已发布期次。";
     submit.textContent = exists ? "查看期次" : "开始制作";
     submit.disabled = !valid || (!exists && !displayed.value);
@@ -199,6 +202,8 @@ function configure(dialog, reduced, openIssue) {
   return data => {
     ({today, closed, latest} = data);
     dates = new Map(data.dates);
+    generations = data.generations || {};
+    cleaning = new Set(data.cleaning || []);
     const {label, error} = data.model || {label: "未知", error: "无法读取默认模型。"};
     displayed.value = data.model?.model || "";
     model.querySelector("[data-creation-label]").textContent = label;

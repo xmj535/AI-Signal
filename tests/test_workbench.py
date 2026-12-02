@@ -263,7 +263,7 @@ class WorkbenchTests(unittest.TestCase):
         self.assertTrue(self.workflow.process_next())
         self.assertEqual(self.get_status()["latest"]["analyze"]["summary"]["model"], model)
         listing = self.client.get("/issues", query_string={"status": "ready", "q": str(LATEST)}).text
-        self.assertIn(f'href="{self.issue_url()}?q={LATEST}"', listing)
+        self.assertIn(f'href="{self.issue_url()}?status=ready&amp;q={LATEST}"', listing)
         self.assertIn(f'href="/issues?status=published&amp;q={LATEST}"', listing)
         detail = self.client.get(self.issue_url(), query_string={"q": f"  {LATEST} extra"}).text
         self.assertRegex(detail, rf'id="back-to-issues"[^>]*href="/issues\?q={LATEST}"')
@@ -869,7 +869,7 @@ with patch.object(ApprovalRecords, "mark_published", leave_running), patch(
                          ("automatic", "failed", "deepseek_invalid_model_config"))
         listing = self.client.get("/issues?status=failed").text
         detail = self.client.get(self.issue_url()).text
-        self.assertIn(f'href="{self.issue_url()}"', listing)
+        self.assertIn(f'href="{self.issue_url()}?status=failed"', listing)
         self.assertIn("DEEPSEEK_MODEL 配置无效", detail)
         self.assertNotIn(KEY, listing + detail + json.dumps(failed))
         with self.workflow.read_database() as db:

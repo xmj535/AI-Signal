@@ -166,9 +166,12 @@
               {% if reason %}<p class="schedule-note schedule-reason">
                 {% if latest and latest.failure_stage %}{{ stage_labels.get(latest.failure_stage) or publish_stage_labels.get(latest.failure_stage, "执行检查") }} · {% endif %}
                 {{ schedule_reason(reason) }}</p>{% endif %}
+              {% if run.edition_deleted and reason != "edition_deleted" %}
+                <p class="schedule-note">{{ schedule_reason("edition_deleted") }}</p>
+              {% endif %}
               {% if run.edition_backup_status %}
                 <p class="schedule-note">{{ {"complete": "备份已完成", "failed": "备份待补", "queued": "备份待补", "running": "备份进行中"}.get(run.edition_backup_status, "备份状态未知") }}
-                  {% if run.edition_backup_status == "complete" and not run.snapshot_exists %} · 当前备份目录不存在{% endif %}</p>
+                  {% if run.edition_backup_status == "complete" and not run.snapshot_exists %} · 当前无可核对备份{% endif %}</p>
               {% endif %}
               {% if run.attempts %}
                 <details class="usage-requests schedule-attempts">

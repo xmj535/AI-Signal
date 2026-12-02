@@ -1,16 +1,17 @@
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from jinja2 import TemplateError
 
 from .approvals import record_snapshot_receipt
-from .automatic_stages import run_automatic_stage, stage_error_code
+from .automatic_stages import automatic_directory, run_automatic_stage, stage_error_code
 from .brief import SECTIONS, Window, utc_text
 from .collection_diagnostics import COLLECTION_ERRORS
 from .file_output import write_text_atomically
+from .issue_deletion import cleanup_locked, resume_public_deletion
 from .runtime_settings import RuntimeSettings
 from .production import PreparedDraft, prepare_automatic_draft, verified_automatic_artifacts
 from .publication_files import (
@@ -18,7 +19,7 @@ from .publication_files import (
 )
 from .render import render_page
 from .storage import (
-    initialize, mark_published, matches_prepared_edition, read_edition, read_published_history,
+    initialize, latest_issue_deletion, mark_published, matches_prepared_edition, pending_public_deletion, read_edition, read_published_history,
     read_section_status, record_run, save_edition,
 )
 from .task_records import TaskRecords
@@ -39,6 +40,8 @@ class PublicationFailure(ValueError):
 
 
 def current_publication(db: sqlite3.Connection, output: Path) -> PageMarker | None:
+    if pending_public_deletion(db):
+        raise ValueError("公开首页有待恢复的删除操作。")
     marker, recorded = checked_page_marker(db, output)
     if marker is not None and recorded is None:
         mark_published(db, marker.edition_date, marker.published_at)
@@ -48,8 +51,8 @@ def current_publication(db: sqlite3.Connection, output: Path) -> PageMarker | No
     return marker
 
 
-def needs_automatic_analysis(db: sqlite3.Connection, private: Path, edition_date: str) -> bool:
-    return (not (private / "editions" / edition_date / "analysis.json").exists()
+def needs_automatic_analysis(db: sqlite3.Connection, directory: Path, edition_date: str) -> bool:
+    return (not (directory / "analysis.json").exists()
             and db.execute("SELECT 1 FROM editions WHERE edition_date = ?", (edition_date,)).fetchone() is None)
 
 
@@ -59,6 +62,8 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
                     on_published: Callable[[PageMarker], None] | None = None, automatic: bool = False,
                     scheduled_token: str | None = None, reusable: set[str] | None = None,
                     clock: Callable[[], datetime] | None = None, settings: RuntimeSettings | None = None) -> None:
+    if pending_public_deletion(db):
+        raise ValueError("公开首页有待恢复的删除操作。")
     now = clock if clock is not None else lambda: datetime.now(UTC)
     started = now()
     backups = private / "backups"
@@ -80,14 +85,16 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
         new_issue = page is None or page.edition_date != date_text
         if new_issue and on_published is not None and approved is None:
             raise ValueError("待补备份的首页标记已变化")
+        if new_issue and approved is None:
+            directory = automatic_directory(db, settings.path, date_text)
         if automatic and not refresh_page:
             records = TaskRecords(db, date_text, clock=lambda: utc_text(now()))
             if new_issue and latest_date != date_text:
                 task = records.task()
                 if (scheduled_token is None and task is not None and task["initiated_by"] == "automatic"
                         and db.execute("SELECT 1 FROM editions WHERE edition_date = ?", (date_text,)).fetchone() is None):
-                    reusable = verified_automatic_artifacts(date.fromisoformat(date_text), private / "editions" / date_text)
-                needs_analysis = needs_automatic_analysis(db, private, date_text)
+                    reusable = verified_automatic_artifacts(date.fromisoformat(date_text), directory)
+                needs_analysis = needs_automatic_analysis(db, directory, date_text)
                 if reusable is not None:
                     needs_analysis = "analyze" not in reusable
                 if scheduled_token is None and not records.claim_automatic(needs_analysis=needs_analysis):
@@ -124,11 +131,11 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
                     nonlocal stage
                     stage = name
                     if automatic_task is not None:
-                        return run_automatic_stage(automatic_task, scheduled_token, name, path, produce)
+                        return run_automatic_stage(automatic_task, scheduled_token, name, path, produce, private=private)
                     return produce() if produce is not None else None
 
                 draft = approved or prepare_automatic_draft(
-                    date.fromisoformat(date_text), private / "editions" / date_text, run_stage,
+                    date.fromisoformat(date_text), directory, run_stage,
                     model=automatic_task.task()["requested_model"] if automatic_task else None, reusable=reusable,
                     settings=settings,
                 )
@@ -143,7 +150,7 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
                 raise ValueError("数据库缺少正式期次的栏目状态，请使用独立的正式数据库")
 
             stage = "render"
-            marker = page if refresh_page else PageMarker(date_text, utc_text(now()), scheduled_token)
+            marker = page if refresh_page else PageMarker(date_text, new_publication_time(db, date_text, now()), scheduled_token)
             html = render_page(
                 edition, stored, published_at=marker.published_at, section_status=states,
                 history=read_published_history(db, date_text),
@@ -188,6 +195,16 @@ def run_publication(db: sqlite3.Connection, date_text: str, window: Window, priv
             print("发布运行记录写入失败")
         raise PublicationFailure(stage, error) from error
     record_run(db, date_text, started)
+
+
+def new_publication_time(db, day, now):
+    previous = db.execute("""SELECT MAX(swap.published_at_utc) FROM published_issue_deletions AS swap
+                             JOIN issue_deletions AS removal USING (id)
+                             WHERE swap.committed = 1 AND removal.edition_date = ?""", (day,)).fetchone()[0]
+    stamp = utc_text(now)
+    if previous is not None and stamp <= previous:
+        return utc_text(datetime.fromisoformat(previous) + timedelta(seconds=1))
+    return stamp
 
 
 def record_scheduled_evidence(db: sqlite3.Connection, marker: PageMarker, *, backed_up: bool = False) -> None:
@@ -241,5 +258,11 @@ def publish(edition_date: date, db_path: Path, output: Path, *, refresh_page: bo
         raise ValueError("该期北京时间 08:00 截止点尚未到达")
     with publication_locks(db_path, output, staging), closing(sqlite3.connect(db_path)) as db:
         initialize(db)
+        operation = resume_public_deletion(db, output, staging)
+        if operation:
+            cleanup_locked(db, operation, db_path, output, staging)
+        deletion = latest_issue_deletion(db, edition_date.isoformat())
+        if deletion and deletion["status"] == "pending":
+            raise ValueError("该期正在清理私有产物，请完成清理后再制作。")
         run_publication(db, edition_date.isoformat(), window, db_path.parent, output, staging,
                         refresh_page=refresh_page, automatic=True, settings=RuntimeSettings(db_path))

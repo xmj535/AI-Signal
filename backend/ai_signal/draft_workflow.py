@@ -1,11 +1,11 @@
 import json
 import re
 import sqlite3
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, time
 
 from . import production
 from .runtime_settings import RuntimeSettings
@@ -16,13 +16,17 @@ from .brief import Window, utc_text
 from .collection_diagnostics import collection_record
 from .deepseek_usage import record_requests
 from .file_output import write_text_atomically
+from .issue_deletion import DeletionConflict, accept_deletion, cleanup_locked, resume_public_deletion
 from .model_selection import MODELS, InvalidModelConfiguration, default_model, save_default_model, validate_selection
 from .publication_files import (
-    PageMarker, PublicationBusy, checked_page_marker, publication_locks, publication_paths, verify_snapshot,
+    PageMarker, PublicationBusy, checked_page_marker, publication_locks, publication_paths, publication_snapshot,
 )
 from .publish import PublicationFailure, run_publication
 from .stage_summary import analysis_summary, collection_summary, file_sha, section_summary
-from .storage import TASK_CAN_RESUME, initialize, latest_published_date
+from .storage import (
+    TASK_CAN_RESUME, initialize, latest_issue_deletion, latest_published_date, pending_deletion_cleanups,
+    pending_public_deletion,
+)
 from .task_records import STAGES, TaskRecords, timestamp
 
 
@@ -83,6 +87,8 @@ class DraftWorkflow:
         with publication_locks(self.db_path, self.output, self.staging):
             with closing(sqlite3.connect(self.db_path)) as db:
                 initialize(db)
+                self.recover_public_deletion(db)
+                self._check_deletion(db, edition_date.isoformat())
                 yield TaskRecords(db, edition_date.isoformat())
 
     def initialize_storage(self) -> None:
@@ -99,6 +105,8 @@ class DraftWorkflow:
                 yield db
 
     def publication_state(self, db: sqlite3.Connection) -> PublicationState:
+        if pending_public_deletion(db):
+            raise ActionConflict("公开首页更新待恢复，请在期次列表查看或重试。")
         try:
             marker, _ = checked_page_marker(db, self.output)
         except (OSError, ValueError) as error:
@@ -131,11 +139,13 @@ class DraftWorkflow:
                 return TaskRecords(db, edition_date.isoformat()).snapshot(str(self.artifact_root))
         return None
 
-    def read_draft(self, edition_date: date, version: int, *, allow_previous: bool = False) -> production.PreparedDraft:
+    def read_draft(self, edition_date: date, version: int, *, allow_previous: bool = False,
+                   generation: str = "") -> production.PreparedDraft:
         """Check the current review version and validate its immutable artifacts without writing."""
         with self.read_database() as db:
             records = TaskRecords(db, edition_date.isoformat())
             task = records.task()
+            self._check_deletion(db, edition_date.isoformat(), generation)
             if task is None or not version or task["draft_version"] != version:
                 raise ValueError("草稿版本已失效，请返回详情刷新")
             execution = _DraftExecution(records, self.artifact_root, edition_date, RuntimeSettings(self.db_path))
@@ -145,11 +155,13 @@ class DraftWorkflow:
                 return execution.previous_draft(version)
             raise ValueError("草稿版本已失效，请返回详情刷新")
 
-    def submit_publication(self, edition_date: date, version: int | None, *, retry: bool = False) -> None:
+    def submit_publication(self, edition_date: date, version: int | None, *, retry: bool = False,
+                           generation: str = "") -> None:
         check_window(edition_date)
         day = edition_date.isoformat()
         with self._write_database() as db, db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_deletion(db, day, generation)
             publication = self.publication_state(db)
             records = TaskRecords(db, day)
             approvals = ApprovalRecords(db, day)
@@ -173,7 +185,9 @@ class DraftWorkflow:
                 if approval_pending(approval):
                     return
                 if approval["status"] == "published":
-                    if retry and approval["backup_status"] == "failed":
+                    if retry and (approval["backup_status"] == "failed" or (
+                            publication.marker and publication.marker.edition_date == day
+                            and not self.publication_snapshot(db, publication.marker, current=True))):
                         approvals.update(version, backup_status="queued", error=None, failure_stage=None)
                     return
                 if retry and approval["error"] == "approval_invalid":
@@ -211,13 +225,15 @@ class DraftWorkflow:
 
     def submit_action(self, edition_date: date, action: str, *, version: int | None = None,
                       attempt_count: int | None = None, model: str | None = None,
-                      switch_model: bool = False, displayed_default: str | None = None) -> None:
+                      switch_model: bool = False, displayed_default: str | None = None,
+                      generation: str = "") -> None:
         """Persist a workbench action in a short transaction, without running production."""
         check_window(edition_date)
         selection = validate_selection(model)
         day = edition_date.isoformat()
         with self._write_database() as db, db:
             db.execute("BEGIN IMMEDIATE")
+            self._check_deletion(db, day, generation)
             publication = self.publication_state(db)
             records = TaskRecords(db, day)
             task = records.task()
@@ -298,9 +314,20 @@ class DraftWorkflow:
     def process_next(self) -> bool:
         """Claim one queued or interrupted execution under the shared publication locks."""
         with self.read_database() as db:
+            swapping = pending_public_deletion(db)
+            cleanup = pending_deletion_cleanups(db, self.output, due=int(time())).fetchone()
+        if swapping or cleanup:
+            with publication_locks(self.db_path, self.output, self.staging), self._write_database() as db:
+                if self.recover_public_deletion(db):
+                    return True
+                if cleanup and cleanup_locked(db, cleanup["id"], self.db_path, self.output, self.staging).complete:
+                    return True
+        with self.read_database() as db:
             if db.execute(PENDING_APPROVAL).fetchone() is None and db.execute(PENDING_TASK).fetchone() is None:
                 return False
         with publication_locks(self.db_path, self.output, self.staging), self._write_database() as db:
+            if self.recover_public_deletion(db):
+                return True
             approval = db.execute(PENDING_APPROVAL).fetchone()
             if approval is not None:
                 return self._process_approval(db, approval)
@@ -332,6 +359,62 @@ class DraftWorkflow:
             if action:
                 records.finish_action()
             return True
+
+    @staticmethod
+    def _check_deletion(db, day, generation=None):
+        if pending_public_deletion(db):
+            raise ActionConflict("公开首页更新待恢复，请在期次列表查看或重试。")
+        deletion = latest_issue_deletion(db, day)
+        if deletion and deletion["status"] == "pending":
+            raise ActionConflict("该期正在清理私有产物，请完成清理后再制作。")
+        if generation is not None and generation != (deletion["id"] if deletion else ""):
+            raise ActionConflict("期次已变更，请刷新后再操作。")
+
+    def delete_issue(self, edition_date, generation, confirmation):
+        day = edition_date.isoformat()
+        with publication_locks(self.db_path, self.output, self.staging), self._write_database() as db:
+            self.recover_public_deletion(db)
+            with ExitStack() as unregistered:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    marker = self.publication_state(db).marker
+                    operation = accept_deletion(db, day, generation, confirmation, marker=marker,
+                                                output=self.output, staging=self.staging,
+                                                private=self.db_path.parent, db_name=self.db_path.name,
+                                                on_abandon=unregistered.callback)
+                unregistered.pop_all()
+            self.recover_public_deletion(db)
+            return cleanup_locked(db, operation, self.db_path, self.output, self.staging)
+
+    def retry_deletion_cleanup(self, edition_date, operation):
+        with publication_locks(self.db_path, self.output, self.staging), self._write_database() as db:
+            day = edition_date.isoformat()
+            row = latest_issue_deletion(db, day)
+            if row is None:
+                raise LookupError(edition_date)
+            committed = db.execute("""SELECT 1 FROM published_issue_deletions AS swap
+                                       JOIN issue_deletions AS removal USING (id)
+                                       WHERE swap.id = ? AND removal.edition_date = ? AND removal.status = 'complete'
+                                         AND swap.committed = 1 AND swap.output_path = ?""",
+                                   (operation, day, str(self.output))).fetchone()
+            if row["id"] != operation and not committed:
+                raise ActionConflict("清理记录已变更，请刷新后再操作。")
+            self.recover_public_deletion(db)
+            if not committed and TaskRecords(db, day).task() is not None:
+                raise ActionConflict("期次已重建，请刷新期次列表。")
+            return cleanup_locked(db, operation, self.db_path, self.output, self.staging)
+
+    def recover_public_deletion(self, db):
+        try:
+            return resume_public_deletion(db, self.output, self.staging)
+        except DeletionConflict as error:
+            raise ActionConflict(str(error)) from error
+
+    def publication_snapshot(self, db, marker, *, current):
+        try:
+            return publication_snapshot(db, self.output, self.db_path.parent / "backups", marker, current=current)
+        except (OSError, ValueError, sqlite3.Error):
+            return None
 
     def _process_approval(self, db: sqlite3.Connection, approval: sqlite3.Row) -> bool:
         day, version = approval["edition_date"], approval["version"]
@@ -393,8 +476,7 @@ class DraftWorkflow:
 
     def _check_published_snapshot(self, db, approvals, version, published) -> None:
         try:
-            snapshot = self.db_path.parent / "backups" / approvals.day
-            if verify_snapshot(snapshot) != PageMarker(approvals.day, published):
+            if not self.publication_snapshot(db, PageMarker(approvals.day, published), current=False):
                 raise ValueError("备份期次或时间不一致")
         except (OSError, ValueError, sqlite3.Error):
             with db:

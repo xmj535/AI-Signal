@@ -14,6 +14,7 @@ from unittest.mock import patch
 import httpx
 
 from ai_signal.analysis import analyze
+from ai_signal.automatic_stages import owned_automatic_directory
 from ai_signal.brief import utc_text
 from ai_signal.collection import collect
 from ai_signal.collection_diagnostics import collection_progress
@@ -151,7 +152,9 @@ class ScheduledExecutionTests(unittest.TestCase):
         publish(EARLIER, self.db, self.output)
         previous_page = self.output.read_bytes()
         previous_snapshot = self.snapshot_bytes(EARLIER)
-        blocked = self.db.parent / "editions" / str(DAY)
+        with self.workflow.read_database() as db:
+            blocked = self.db.parent / owned_automatic_directory(db, self.db.name, str(DAY))
+        blocked.parent.mkdir(parents=True, exist_ok=True)
         blocked.write_bytes(b"file occupying the edition directory")
         self.collect.side_effect = collect
         self.analyze.reset_mock()
@@ -661,7 +664,7 @@ class ScheduledExecutionTests(unittest.TestCase):
         key = self.due()
         with patch("ai_signal.publish.save_edition", side_effect=OSError("fixture store failure")):
             self.assertTrue(self.service.process_next())
-        artifact = self.db.parent / "editions" / str(DAY) / "analysis.json"
+        artifact = self.analyze.call_args.args[1]
         artifact.write_text("{}", encoding="utf-8")
         self.assertEqual(self.service.submit_retry(key, 1, action="retry"), 2)
         with patch("ai_signal.production.analyze", side_effect=OSError("fixture model failure")):
@@ -848,7 +851,7 @@ class ScheduledExecutionTests(unittest.TestCase):
         self.assertTrue(self.open().process_next())
         run = self.run_for(key)
         self.assertEqual((run.status, run.attempts[0].backup_status, run.retry_kind), ("published", "failed", "backup"))
-        self.assertTrue(run.snapshot_exists)
+        self.assertFalse(run.snapshot_exists)
         self.assertEqual(run.edition_published_at_utc, published)
         self.assertEqual(self.output.read_bytes(), html)
         self.collect.assert_called_once()

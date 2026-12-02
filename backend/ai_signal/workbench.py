@@ -1,9 +1,12 @@
+from contextlib import nullcontext
 from datetime import UTC, date, datetime
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from threading import Event, Thread
 
 from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from itsdangerous import BadSignature, URLSafeSerializer
+from werkzeug.exceptions import NotFound
 
 from .analysis_diagnostics import VALIDATION_REASONS
 from .approvals import ApprovalRecords
@@ -12,10 +15,11 @@ from .brief import Window, utc_text
 from .collection_diagnostics import SOURCE_LABELS
 from .deepseek_usage import edition_usage
 from .draft_workflow import ActionConflict, DraftWorkflow
+from .issue_deletion import DeletionConflict, deletion_state
 from .model_selection import MODELS, InvalidModelConfiguration, default_model
 from .publication_files import PublicationBusy
 from .scheduled_execution import ScheduledExecution
-from .storage import read_edition, read_section_status
+from .storage import latest_issue_deletion, pending_deletion_cleanups, pending_public_deletion, read_edition, read_section_status
 from .task_records import TaskRecords
 from .workbench_settings import register_config_settings
 from .workbench_views import (
@@ -126,6 +130,7 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
         issue_filters=ISSUE_FILTERS, issue_buckets=ISSUE_BUCKETS, stage_progress=stage_progress, window_text=window_text,
     )
     workflow.initialize_storage()
+    deletion_tokens = URLSafeSerializer(app.secret_key, salt="workbench-delete")
     schedule = ScheduledExecution(workflow.db_path, workflow.output, clock=schedule_clock)
     worker = WorkbenchWorker(workflow, app.logger, schedule)
     app.extensions["workbench_worker"] = worker
@@ -140,7 +145,8 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
             if uri.path.endswith("/preview"):
                 version = int(parse_qs(uri.query)["version"][0])
                 try:
-                    workflow.read_draft(parse_day(uri.path.split("/")[2]), version, allow_previous=True)
+                    workflow.read_draft(parse_day(uri.path.split("/")[2]), version, allow_previous=True,
+                                        generation=parse_qs(uri.query).get("generation", [""])[0])
                 except ValueError:
                     return url_for("index")
             return target
@@ -165,6 +171,8 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin" if auth is not None else "no-referrer"
+        if request.endpoint in ("detail", "delete_issue", "issues"):
+            response.headers["Referrer-Policy"] = "same-origin"
         return response
 
     @app.get("/favicon.ico")
@@ -173,6 +181,8 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
 
     @app.errorhandler(ActionConflict)
     def conflict(error):
+        if request.endpoint == "delete_issue" and request.accept_mimetypes.best == "application/json":
+            return jsonify(error=str(error)), 409
         g.navigation_counts = dict.fromkeys(ISSUE_FILTERS, "—")
         return render_template("message.html", message=str(error)), 409
 
@@ -205,8 +215,8 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
         g.navigation_counts = counts
         return {"counts": counts}
 
-    def list_issues(limit: int = -1):
-        with workflow.read_database() as db:
+    def list_issues(limit: int = -1, *, database=None):
+        with (workflow.read_database() if database is None else nullcontext(database)) as db:
             publication = workflow.publication_state(db)
             rows = db.execute(
                 WORKSPACE_DAYS + """
@@ -231,7 +241,13 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
     @app.get("/")
     def index():
         issues = list_issues(limit=4)
-        focus = read_issue(date.fromisoformat(issues[0]["date"]))[0] if issues else None
+        try:
+            focus = read_issue(date.fromisoformat(issues[0]["date"]))[0] if issues else None
+        except NotFound:
+            # The first row was deleted after the list read. Refill and select from one fresh snapshot.
+            with workflow.read_database() as db:
+                issues = list_issues(limit=4, database=db)
+                focus = read_issue(date.fromisoformat(issues[0]["date"]), database=db)[0] if issues else None
         return render_template("index.html", workspace_issues=issues, focus=focus, today=datetime.now(BEIJING).date(),
                                page="overview", page_title="工作概览")
 
@@ -241,12 +257,17 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
         if selected not in ISSUE_FILTERS:
             selected = "all"
         search = search_query()
-        rows = list_issues()
+        with workflow.read_database() as db:
+            public_pending = pending_public_deletion(db)
+            rows = [] if public_pending else list_issues(database=db)
+            pending_deletions = sorted(pending_deletion_cleanups(db, workflow.output),
+                                       key=lambda row: row["edition_date"], reverse=True)
         has_results = any(
             search in issue["date"] and (selected == "all" or ISSUE_BUCKETS.get(issue["status"]) == selected)
             for issue in rows
         )
         return render_template("issues.html", page="list", page_title=ISSUE_FILTERS[selected][1],
+                               pending_deletions=pending_deletions, public_pending=public_pending,
                                selected=selected, workspace_issues=rows, has_results=has_results)
 
     def model_display(resolve):
@@ -265,20 +286,27 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
                 {"current": publication.marker.edition_date if publication.marker else None},
             ).fetchall()
             model = model_display(lambda: default_model(db))
+            deletions = db.execute("""SELECT edition_date, id, status FROM issue_deletions
+                                      WHERE sequence IN (SELECT MAX(sequence) FROM issue_deletions GROUP BY edition_date)""").fetchall()
         now = datetime.now(UTC)
         return jsonify(today=now.astimezone(BEIJING).date().isoformat(), closed=latest_closed(now).isoformat(),
                        latest=publication.latest_date, model=model,
-                       dates=[[row[0], url_for("detail", edition=row[0])] for row in rows])
+                       dates=[[row[0], url_for("detail", edition=row[0])] for row in rows],
+                       generations={row["edition_date"]: row["id"] for row in deletions},
+                       cleaning=[row["edition_date"] for row in deletions if row["status"] == "pending"])
 
-    def read_issue(day: date, *, include_content: bool = False):
+    def read_issue(day: date, *, include_content: bool = False, database=None):
         edition = day.isoformat()
-        with workflow.read_database() as db:
+        with (workflow.read_database() if database is None else nullcontext(database)) as db:
             publication = workflow.publication_state(db)
             records = TaskRecords(db, edition)
+            deletion = latest_issue_deletion(db, edition)
             task = records.snapshot(str(workflow.artifact_root))
             row = db.execute("SELECT published_at_utc FROM editions WHERE edition_date = ?",
                              (edition,)).fetchone()
             published = publication.published_at(edition, row["published_at_utc"] if row else None)
+            if deletion and task is None and not published:
+                abort(404)
             approval = ApprovalRecords(db, edition).latest()
             usage = None if include_content else edition_usage(db, edition, task, published=bool(published))
             states = read_section_status(db, edition) if published else {}
@@ -292,6 +320,22 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
                     ).fetchall())
                     official_counts.update({section: stored_counts.get(section, 0) for section in missing})
             issue = issue_view(day, task, published, approval, usage=usage, official_counts=official_counts)
+            issue["generation"] = deletion["id"] if deletion else ""
+            issue["return_status"] = issue_return_status()
+            fingerprint, reason, _, _, plan = deletion_state(
+                db, edition, publication.marker, output=workflow.output, private=workflow.db_path.parent,
+            )
+            issue["delete_reason"] = reason
+            issue["delete_kind"] = plan.kind if plan else None
+            issue["delete_fallback"] = plan.replacement.edition_date if plan and plan.replacement else None
+            issue["delete_token"] = (deletion_tokens.dumps([edition, issue["generation"], fingerprint])
+                                     if fingerprint and request.endpoint != "status" else None)
+            issue["revision"] += ":" + (fingerprint or reason or "") + ":" + issue["generation"]
+            if published and publication.marker and publication.marker.edition_date == edition and row and row[0]:
+                current_backup = workflow.publication_snapshot(db, publication.marker, current=True)
+                backup = issue["automatic_backup"] or (issue["publication"] or {}).get("backup_status")
+                issue["current_snapshot_missing"] = not current_backup and backup not in ("queued", "running")
+                issue["revision"] += ":" + str(issue["current_snapshot_missing"])
             content = None
             if published and include_content:
                 _, items = read_edition(db, edition)
@@ -321,11 +365,18 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
     def preview(edition):
         day = parse_day(edition)
         version = request.args.get("version", type=int)
+        generation = request.args.get("generation", "")
+        with workflow.read_database() as db:
+            deletion = latest_issue_deletion(db, edition)
+            if deletion and not TaskRecords(db, edition).task():
+                abort(404)
         try:
-            draft = workflow.read_draft(day, version, allow_previous=True)
+            draft = workflow.read_draft(day, version, allow_previous=True, generation=generation)
         except ValueError as error:
             return render_template("message.html", message=str(error), edition=edition), 409
         issue, _, can_make = read_issue(day)
+        if issue["generation"] != generation:
+            raise ActionConflict("期次已变更，请刷新后重新预览。")
         receipt = issue["publication"]
         can_publish = can_make and issue["version"] == version and (
             issue["status"] in ("ready_for_review", "restored_publish")
@@ -352,15 +403,15 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
         edition = day.isoformat()
         try:
             if action == "publish":
-                workflow.submit_publication(day, **options)
+                workflow.submit_publication(day, generation=request.form.get("generation", ""), **options)
             else:
-                workflow.submit_action(day, action, **options)
+                workflow.submit_action(day, action, generation=request.form.get("generation", ""), **options)
         except ActionConflict as error:
             return render_template("message.html", message=str(error), edition=edition), 409
         except (ValueError, OverflowError) as error:
             return render_template("message.html", message=str(error), edition=edition), 400
         worker.wake.set()
-        return redirect(url_for("detail", edition=edition, q=search_query() or None), code=303)
+        return redirect(url_for("detail", edition=edition, status=issue_return_status(), q=search_query() or None), code=303)
 
     credential_state = register_config_settings(app, workflow)
 
@@ -482,6 +533,65 @@ def create_app(workflow: DraftWorkflow, *, schedule_clock=None, auth=None, publi
     @app.post("/issues/<edition>/publish")
     def confirm_publication(edition):
         return submit(parse_day(edition), "publish", version=request.form.get("version", type=int))
+
+    def issue_return_status():
+        status = request.args.get("status")
+        return status if status in ISSUE_FILTERS and status != "all" else None
+
+    def deletion_origin():
+        from .workbench_auth import same_origin
+        origin = request.headers.get("Origin")
+        referer = request.headers.get("Referer")
+        if origin is not None and not same_origin(origin):
+            abort(403)
+        if origin is None and referer and not same_origin(referer, referer=True):
+            abort(403)
+
+    def deletion_result(day, result):
+        message = f"已删除 {day} 期。" if result.complete else f"{day} 期已从工作台移除，私有产物清理待完成。"
+        if result.public_updated:
+            message += "公开简报已更新。"
+        if result.retained_legacy:
+            message += "旧版自动制作文件无法确认由本库独占，已保留。"
+        flash(message)
+        return redirect(url_for("issues", status=issue_return_status(), q=search_query() or None), code=303)
+
+    @app.route("/issues/<edition>/delete", methods=["GET", "POST"])
+    def delete_issue(edition):
+        day = parse_day(edition)
+        if request.method != "POST":
+            issue, _, _ = read_issue(day)
+            if not issue["delete_token"]:
+                if not issue["delete_reason"]:
+                    abort(404)
+                raise ActionConflict(issue["delete_reason"])
+            return render_template("issue_delete.html", issue=issue, page_title="确认删除期次")
+        deletion_origin()
+        try:
+            target, generation, fingerprint = deletion_tokens.loads(request.form.get("confirmation", ""))
+        except (BadSignature, TypeError, ValueError):
+            abort(400)
+        if target != edition:
+            abort(400)
+        try:
+            result = workflow.delete_issue(day, generation, fingerprint)
+        except LookupError:
+            abort(404)
+        except (PublicationBusy, DeletionConflict) as error:
+            raise ActionConflict(str(error)) from error
+        return deletion_result(day, result)
+
+    @app.post("/issues/<edition>/delete/cleanup")
+    def retry_issue_cleanup(edition):
+        day = parse_day(edition)
+        deletion_origin()
+        try:
+            result = workflow.retry_deletion_cleanup(day, request.form.get("operation"))
+        except LookupError:
+            abort(404)
+        except PublicationBusy as error:
+            raise ActionConflict(str(error)) from error
+        return deletion_result(day, result)
 
     return app
 

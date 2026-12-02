@@ -6,10 +6,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 from .brief import BEIJING, latest_closed, utc_text
+from .automatic_stages import automatic_directory
 from .draft_workflow import ActionConflict, DraftWorkflow
 from .model_selection import InvalidModelConfiguration
 from .publication_files import PublicationBusy, publication_locks
 from .publish import needs_automatic_analysis
+from .storage import latest_issue_deletion
 from .task_records import TaskRecords
 
 
@@ -173,9 +175,11 @@ class ScheduledPublication:
                     trigger = self._trigger(db, scheduled_at_utc)
                 yield ClaimResult(trigger)
                 return
-            with workflow._write_database() as db, db:
-                db.execute("BEGIN IMMEDIATE")
-                result = self._claim_locked(db, scheduled_at_utc)
+            with workflow._write_database() as db:
+                workflow.recover_public_deletion(db)
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    result = self._claim_locked(db, scheduled_at_utc)
             yield result
 
     def _claim_locked(self, db, scheduled_at_utc: str) -> ClaimResult:
@@ -208,6 +212,8 @@ class ScheduledPublication:
         except ActionConflict:
             return record("waiting", "publication_unverified")
         day = trigger.edition_date
+        if latest_issue_deletion(db, day):
+            return record("skipped", "edition_deleted")
         recorded = db.execute("SELECT published_at_utc FROM editions WHERE edition_date = ?", (day,)).fetchone()
         if publication.published_at(day, recorded[0] if recorded else None):
             return record("skipped", "already_published")
@@ -227,7 +233,7 @@ class ScheduledPublication:
         records.create("automatic")
         reason = None
         try:
-            if needs_automatic_analysis(db, self.workflow.db_path.parent, day):
+            if needs_automatic_analysis(db, automatic_directory(db, self.workflow.db_path, day), day):
                 records.model_for_request()
         except InvalidModelConfiguration as error:
             reason = error.code

@@ -2,10 +2,10 @@
 {% macro chip(status, id=none, label=none) -%}
   <span{% if id %} id="{{ id }}"{% endif %} class="status status-{{ status }}">{{ label or status_labels[status] }}</span>
 {%- endmacro %}
-{% macro page_head(title, subtitle) %}
+{% macro page_head(title, subtitle, allow_create=true) %}
   <div class="page-head">
     <div><p class="eyebrow">AISignal / 工作台</p><h1>{{ title }}</h1><p class="lead">{{ subtitle }}</p></div>
-    <button class="btn btn-primary" type="button" data-open-dialog="create-issue" aria-haspopup="dialog" aria-controls="create-issue">{{ icon("plus", "sm") }}新建期次</button>
+    {% if allow_create %}<button class="btn btn-primary" type="button" data-open-dialog="create-issue" aria-haspopup="dialog" aria-controls="create-issue">{{ icon("plus", "sm") }}新建期次</button>{% endif %}
   </div>
 {% endmacro %}
 {% macro creation_model(id, default=none, calendar=false) %}
@@ -25,7 +25,7 @@
     {% for issue in issues %}
       {% set bucket = issue_buckets.get(issue.status, "") %}
       <a class="edition-grid edition-row" data-nav data-date="{{ issue.date }}" data-bucket="{{ bucket }}"
-         href="{{ url_for('detail', edition=issue.date, q=search or none) }}"
+         href="{{ url_for('detail', edition=issue.date, status=filter if filter != 'all' else none, q=search or none) }}"
          {% if (filter != "all" and bucket != filter) or search not in issue.date %}hidden{% endif %}>
         <time class="date mono" datetime="{{ issue.date }}">{{ issue.date }}</time>
         {{ chip(issue.status) }}

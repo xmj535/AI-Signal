@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sqlite3
 import sys
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
@@ -27,10 +28,11 @@ from ai_signal.draft_workflow import DraftWorkflow
 from ai_signal.file_output import write_text_atomically
 from ai_signal.publish import publish
 from ai_signal.production import read_publication_draft
+from ai_signal.storage import remove_unpublished_issue
 from ai_signal.workbench import create_app
 from test_analysis import USAGE, completion, fixture, four_politics_items, fixture_settings
 from test_draft_workflow import make_draft_with_usage
-from test_publish import selection_fixture
+from test_publish import make_archive_candidates, make_archive_draft, selection_fixture
 
 
 class FixtureTime(datetime):
@@ -92,6 +94,10 @@ def main(root):
         auth = Auth(auth_path, key, clock=auth_clock)
         (root / "auth-fixture.json").write_text(json.dumps({"password": password, "seed": seed}), encoding="utf-8")
     app = create_app(workflow, schedule_clock=lambda: FixtureTime.now(UTC), auth=auth)
+    if os.environ.get("AI_SIGNAL_UI_LEGACY_ARTIFACTS"):
+        legacy = root / "editions" / "2026-11-20"
+        legacy.mkdir(parents=True)
+        (legacy / "candidates.json").write_text("{}", encoding="utf-8")
     with patch("ai_signal.credentials.datetime", FixtureTime):
         fixture_settings(workflow.db_path, "ui-test-key")
     client_type = httpx.Client
@@ -103,6 +109,19 @@ def main(root):
     schedule_mode = os.environ.get("AI_SIGNAL_UI_SCHEDULE")
     schedule_timer = os.environ.get("AI_SIGNAL_UI_SCHEDULE_TIMER")
     detail_errors = os.environ.get("AI_SIGNAL_UI_DETAIL_ERRORS")
+    pending_deletion = os.environ.get("AI_SIGNAL_UI_PUBLISHED_DELETION") == "recovery"
+    deletion_release = Event()
+    if pending_deletion:
+        @app.get("/fixture/release-deletion")
+        def release_deletion():
+            deletion_release.set()
+            return "", 204
+
+    def commit_deletion(db, day):
+        if not deletion_release.is_set():
+            raise sqlite3.OperationalError("fixture interruption after homepage swap")
+        remove_unpublished_issue(db, day)
+
     collect_release = Event()
     schedule_requests = []
     if schedule_mode:
@@ -243,11 +262,18 @@ def main(root):
           patch("ai_signal.production.collect", side_effect=gather),
           patch("ai_signal.production.read_publication_draft", side_effect=validate),
           patch("ai_signal.production.analyze", side_effect=analyze),
+          patch("ai_signal.issue_deletion.remove_unpublished_issue", side_effect=commit_deletion) if pending_deletion else nullcontext(),
           patch("ai_signal.workbench_settings.probe_feed", side_effect=feed_probe) if config_probes else nullcontext(),
           patch("ai_signal.workbench_settings.probe_credential", side_effect=credential_probe) if config_probes else nullcontext()):
         with patch.dict(os.environ, {"DEEPSEEK_MODEL": ""}):
-            publish(date(2026, 11, 19), workflow.db_path, workflow.output)
-            if not schedule_mode:
+            if os.environ.get("AI_SIGNAL_UI_PUBLISHED_DELETION"):
+                with (patch("ai_signal.production.collect", side_effect=make_archive_candidates),
+                      patch("ai_signal.production.analyze", side_effect=make_archive_draft)):
+                    for day in (19, 20, 21):
+                        publish(date(2026, 11, day), workflow.db_path, workflow.output)
+            else:
+                publish(date(2026, 11, 19), workflow.db_path, workflow.output)
+            if not schedule_mode and not os.environ.get("AI_SIGNAL_UI_PUBLISHED_DELETION"):
                 for day in (20, 21):
                     workflow.run_task(date(2026, 11, day))
                 workflow.retry_task(date(2026, 11, 21))
@@ -271,7 +297,8 @@ def main(root):
         with make_server("127.0.0.1", 0, app, threaded=True) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            with app.extensions["workbench_worker"]:
+            # This fixture exercises manual recovery from the list, without racing the worker for its lock.
+            with (nullcontext() if pending_deletion else app.extensions["workbench_worker"]):
                 (root / "port.txt").write_text(str(server.server_port), encoding="ascii")
                 try:
                     sys.stdin.read()

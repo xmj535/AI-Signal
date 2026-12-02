@@ -12,8 +12,9 @@
     </div>
     <div class="dialog-actions">
       {{ cancel_dialog() }}
-      <form id="regeneration-form" data-detail-submit method="post" action="{{ url_for('regenerate', edition=issue.date, q=search or none) }}">
+      <form id="regeneration-form" data-detail-submit method="post" action="{{ url_for('regenerate', edition=issue.date, status=issue.return_status, q=search or none) }}">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="generation" value="{{ issue.generation }}">
         <input type="hidden" name="version" value="{{ issue.version }}">
         <button class="btn btn-primary" type="submit">确认重新整理</button>
       </form>
@@ -30,8 +31,9 @@
     </div>
     <div class="dialog-actions">
       {{ cancel_dialog() }}
-      <form id="switch-model-form" data-detail-submit method="post" action="{{ url_for('retry', edition=issue.date, q=search or none) }}" data-require-model>
+      <form id="switch-model-form" data-detail-submit method="post" action="{{ url_for('retry', edition=issue.date, status=issue.return_status, q=search or none) }}" data-require-model>
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="generation" value="{{ issue.generation }}">
         <input type="hidden" name="attempts" value="{{ issue.attempts|length }}">
         <input type="hidden" name="switch_model" value="1">
         <button class="btn btn-primary" type="submit">确认重新整理</button>

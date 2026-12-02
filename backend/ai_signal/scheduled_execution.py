@@ -6,15 +6,17 @@ from uuid import uuid4
 
 from .runtime_settings import RuntimeSettings
 from .brief import Window, utc_text
+from .automatic_stages import automatic_directory
 from .draft_workflow import ActionConflict
 from .model_selection import InvalidModelConfiguration
 from .production import verified_automatic_artifacts
 from .publication_files import (
-    PageMarker, PublicationBusy, backup_published, publication_locks, verify_snapshot,
+    PageMarker, PublicationBusy, backup_published, publication_locks,
 )
 from .publish import PublicationFailure, current_publication, mark_snapshot_status, publication_error_code, run_publication
 from .scheduled_publication import ScheduledPublication, ScheduledTrigger
 from .task_records import TaskRecords
+from .storage import latest_issue_deletion, pending_public_deletion
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class ScheduledRun:
     snapshot_exists: bool
     restore_action_id: str | None
     has_issue: bool
+    edition_deleted: bool = False
 
     @property
     def version(self) -> int:
@@ -63,6 +66,7 @@ PENDING = """
       AND attempt.version = (SELECT MAX(version) FROM scheduled_publication_attempts
                              WHERE scheduled_at_utc = trigger.scheduled_at_utc)
     WHERE trigger.status = 'claimed' AND task.restore_hold = 0
+      AND NOT EXISTS (SELECT 1 FROM issue_deletions AS deletion WHERE deletion.edition_date = trigger.edition_date)
       AND (attempt.version IS NULL OR (attempt.restore_hold = 0 AND attempt.status IN ('queued', 'running')))
     ORDER BY (attempt.status = 'queued') ASC NULLS FIRST, trigger.scheduled_at_utc LIMIT 1
 """
@@ -93,20 +97,28 @@ class ScheduledExecution(ScheduledPublication):
             for row in db.execute(ATTEMPTS, (trigger.scheduled_at_utc,))
         )
         latest = attempts[-1] if attempts else None
+        deletion = latest_issue_deletion(db, trigger.edition_date)
+        swapping = pending_public_deletion(db) if deletion else None
+        if deletion and (swapping is None or swapping["id"] != deletion["id"]):
+            return ScheduledRun(trigger, attempts, None, False, None, None, False, None, False, True)
         task = TaskRecords(db, trigger.edition_date).task()
         held = bool(trigger.claimed_at_utc and ((latest and latest.restore_hold) or (task and task["restore_hold"])))
         recorded = self._recorded(db, trigger.edition_date)
         published = state.published_at(trigger.edition_date, recorded) if state else recorded
         backup = task["automatic_backup"] if published and task else None
+        current = self._current(state, trigger.edition_date)
+        marker = state.marker if current else PageMarker(trigger.edition_date, published)
+        snapshot_exists = bool(published and state and self.workflow.publication_snapshot(db, marker, current=current))
+        if current and backup == "complete" and not snapshot_exists:
+            backup = "failed"
         retry = None
         if state and task and task["initiated_by"] == "automatic" and trigger.status == "claimed":
             failed = latest and latest.status in ("failed", "interrupted")
             if self._current(state, trigger.edition_date) and backup != "complete":
-                if failed or held or (latest and latest.status == "published" and latest.backup_status == "failed"):
+                if failed or held or (latest and latest.status == "published" and not snapshot_exists):
                     retry = "backup"
             elif not published and state.allows_production(trigger.edition_date) and (failed or held):
                 retry = "production"
-        snapshot_exists = bool(published and (self.workflow.db_path.parent / "backups" / trigger.edition_date).is_dir())
         restore = db.execute(
             """SELECT action_id FROM scheduled_restore_actions
                WHERE scheduled_at_utc = ? AND version = ? AND accepted_version IS NULL AND superseded = 0""",
@@ -138,6 +150,10 @@ class ScheduledExecution(ScheduledPublication):
             raise ActionConflict("定时重试操作无效")
         with self.workflow._write_database() as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if pending_public_deletion(db):
+                raise ActionConflict("公开首页更新待恢复，请在期次列表查看或重试。")
+            if latest_issue_deletion(db, self._trigger(db, scheduled_at_utc).edition_date):
+                raise ActionConflict("该定时触发对应的期次已删除。")
             if action == "restore":
                 return self._confirm_restore(db, scheduled_at_utc, version, action_id)
             run = self._view(db, self._trigger(db, scheduled_at_utc), self._state(db))
@@ -193,6 +209,12 @@ class ScheduledExecution(ScheduledPublication):
         return version
 
     def process_next(self) -> bool:
+        with self.workflow.read_database() as db:
+            swapping = pending_public_deletion(db)
+        if swapping:
+            with publication_locks(self.workflow.db_path, self.workflow.output, self.workflow.staging):
+                with self.workflow._write_database() as db:
+                    return bool(self.workflow.recover_public_deletion(db))
         trigger = self.poll()
         with self.workflow.read_database() as db:
             pending = db.execute(PENDING).fetchone()
@@ -201,6 +223,8 @@ class ScheduledExecution(ScheduledPublication):
             try:
                 with publication_locks(workflow.db_path, workflow.output, workflow.staging):
                     with workflow._write_database() as db:
+                        if workflow.recover_public_deletion(db):
+                            return True
                         if db.execute(PENDING).fetchone() != pending:
                             return False
                         self._resume(db, self._trigger(db, pending[0]))
@@ -290,7 +314,7 @@ class ScheduledExecution(ScheduledPublication):
         day = edition.isoformat()
         if db.execute("SELECT 1 FROM editions WHERE edition_date = ?", (day,)).fetchone():
             return {"collect", "analyze"}
-        root = self.workflow.db_path.parent / "editions" / day
+        root = automatic_directory(db, self.workflow.db_path, day)
         return verified_automatic_artifacts(edition, root)
 
     def _settle(self, db, trigger, version, *, recover=False, failure=None):
@@ -323,10 +347,9 @@ class ScheduledExecution(ScheduledPublication):
                 backup, stage, reason = "complete", None, None
             else:
                 try:
-                    if recover and current and not (root / day).exists():
+                    if recover and current and not workflow.publication_snapshot(db, marker, current=True):
                         backup_published(db, workflow.output, root, marker)
-                    saved = verify_snapshot(root / day)
-                    if saved != marker or (current and not marker.matches_artifact(saved)):
+                    if not workflow.publication_snapshot(db, marker, current=current):
                         raise ValueError("备份与正式记录不一致")
                 except BACKUP_ERRORS:
                     backup, stage, reason = "failed", "backup", "backup_failed"

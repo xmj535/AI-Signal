@@ -14,7 +14,7 @@ from .workbench_views import ISSUE_FILTERS
 LOGIN_ENDPOINTS = {"login", "verify_login", "back_to_login", "favicon"}
 LOGIN_ASSETS = {"auth.css", "auth.js", "brand/aisignal-workbench.png", "brand/favicon.ico"}
 RETURN_ENDPOINTS = {"index", "issues", "detail", "preview", "published_brief",
-                    "collection_settings", "deepseek_settings", "schedule_settings"}
+                    "collection_settings", "deepseek_settings", "schedule_settings", "delete_issue"}
 BACKGROUND_ENDPOINTS = {"status", "calendar_dates", "schedule_preview", "auth_session", "static", "favicon"}
 ASYNC_ENDPOINTS = {"status", "calendar_dates", "schedule_preview", "auth_session"}
 
@@ -40,9 +40,9 @@ def normalized_target(app, target):
             return "/"
     query = parse_qs(uri.query, keep_blank_values=True)
     search = query.get("q", [""])[0]
-    if endpoint in {"issues", "detail", "preview", "published_brief"} and search:
+    if endpoint in {"issues", "detail", "preview", "published_brief", "delete_issue"} and search:
         params["q"] = search.strip()[:10]
-    if endpoint == "issues":
+    if endpoint in {"issues", "detail", "preview", "delete_issue"}:
         status = query.get("status", [""])[0]
         if status in ISSUE_FILTERS:
             params["status"] = status
@@ -51,6 +51,11 @@ def normalized_target(app, target):
         if len(version) > 12 or not version.isascii() or not version.isdecimal() or not int(version):
             return "/"
         params["version"] = int(version)
+        generation = query.get("generation", [""])[0]
+        if generation:
+            if len(generation) != 32 or any(char not in "0123456789abcdef" for char in generation):
+                return "/"
+            params["generation"] = generation
     return url_for(endpoint, **params)
 
 

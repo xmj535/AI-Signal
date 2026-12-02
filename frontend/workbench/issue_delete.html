@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "deletion.html" import deletion_title, content, confirm with context %}
+{% block main %}
+  <section class="card summary-panel" aria-labelledby="deletion-title" data-deletion-confirmation>
+    <h1 id="deletion-title">{{ deletion_title(issue.date) }}</h1>
+    <div class="dialog-body">{{ content(issue) }}</div>
+    <div class="dialog-actions">
+      <a class="btn btn-secondary" href="{{ url_for('detail', edition=issue.date, status=issue.return_status, q=search or none) }}">取消</a>
+      {{ confirm(issue, search) }}
+    </div>
+  </section>
+{% endblock %}

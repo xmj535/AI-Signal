@@ -5,6 +5,7 @@
   <form method="post" action="{{ url_for('start', q=search or none) }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <input type="hidden" id="newDate" name="date">
+    <input type="hidden" name="generation" value="">
     <div class="dialog-body create-body">
       <section class="calendar-panel" aria-labelledby="calendarMonthLabel">
         <div class="calendar-top">

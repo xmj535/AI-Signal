@@ -34,8 +34,9 @@ MODEL_CONFLICT = "/issues/2026-11-21/regenerate"
 
 @contextmanager
 def fixture_server(app_python, output, *, model="", before_cutoff=False, validation_retry=False,
-                   stage_timer=False, draft_review=False, validation_timer=False, schedule=False,
-                   schedule_timer=False, config_probes=False, detail_errors=False, auth=False, name="server"):
+                   stage_timer=False, draft_review=False, validation_timer=False, schedule=False, legacy_artifacts=False,
+                   schedule_timer=False, config_probes=False, detail_errors=False, auth=False,
+                   published_deletion=False, name="server"):
     with TemporaryDirectory(prefix="ai-signal-ui-") as directory, (output / f"{name}.log").open("wb") as log:
         process = subprocess.Popen(
             [app_python, "-u", str(HERE / "fixture_server.py"), directory], cwd=ROOT,
@@ -47,6 +48,8 @@ def fixture_server(app_python, output, *, model="", before_cutoff=False, validat
                  "AI_SIGNAL_UI_VALIDATION_TIMER": "1" if validation_timer else "",
                  "AI_SIGNAL_UI_STAGE_TIMER": "1" if stage_timer else "",
                  "AI_SIGNAL_UI_SCHEDULE": "1" if schedule else "",
+                 "AI_SIGNAL_UI_LEGACY_ARTIFACTS": "1" if legacy_artifacts else "",
+                 "AI_SIGNAL_UI_PUBLISHED_DELETION": str(published_deletion) if published_deletion else "",
                  "AI_SIGNAL_UI_CONFIG_PROBES": "1" if config_probes else "",
                  "AI_SIGNAL_UI_DETAIL_ERRORS": "1" if detail_errors else "",
                  "AI_SIGNAL_UI_SCHEDULE_TIMER": "1" if schedule_timer else "",
@@ -896,6 +899,8 @@ def draft_review_actions(context, base, output, device):
     dialog.get_by_role("button", name="确认重新整理").click()
     old = page.get_by_role("link", name="只读预览上次草稿 v1")
     expect(old).to_be_visible(timeout=15000)
+    expect(page.locator('[data-detail-region="toolbar"] #delete-issue')).to_be_visible()
+    expect(page.get_by_text("暂无已校验草稿")).to_have_count(0)
     expect(validation).to_contain_text("本次未进入校验")
     stage_toggle = page.locator("#attempt-toggle-analyze")
     if stage_toggle.get_attribute("aria-expanded") == "false":
@@ -1228,7 +1233,11 @@ def detail_errors_and_submissions(browser, base, output):
                 assert settings.bounding_box()["height"] >= 44 and record.bounding_box()["height"] >= 44
                 model = page.locator("#retry-model summary").bounding_box()
                 retry_button = page.locator("#retry-production").bounding_box()
-                assert model["x"] + model["width"] <= retry_button["x"] and model["height"] <= 72
+                assert model["height"] <= 72
+                if label == "small":
+                    assert retry_button["y"] >= model["y"] + model["height"]
+                else:
+                    assert model["x"] + model["width"] <= retry_button["x"]
             screenshot(page, output, f"{label}-detail-error-missing-key")
             (record.tap if label != "desktop" else lambda: record.press("Enter"))()
             toggle = page.locator("#attempt-toggle-analyze")
@@ -2043,11 +2052,247 @@ def compare(browser, output, metadata):
         raise RuntimeError(f"截图与已批准基线不同。{', '.join(changed)}。候选图位于 {output}")
 
 
+def check_deletion_header(page, *, stacked):
+    geometry = page.locator(".detail-top").evaluate("""top => {
+        const rect = selector => top.querySelector(selector).getBoundingClientRect().toJSON();
+        return {toolbar: rect(".detail-toolbar"), back: rect("#back-to-issues"),
+          delete: rect("#delete-issue"), model: rect("#retry-model summary"),
+          field: rect("#retry-model"), retry: rect("#retry-production"), note: rect(".detail-draft-note"),
+          overflow: document.documentElement.scrollWidth > innerWidth};
+    }""")
+    toolbar, back, action = (geometry[key] for key in ("toolbar", "back", "delete"))
+    model, field, retry, note = (geometry[key] for key in ("model", "field", "retry", "note"))
+    assert not geometry["overflow"], geometry
+    assert abs(back["left"] - toolbar["left"]) <= 1 and abs(action["right"] - toolbar["right"]) <= 1, geometry
+    assert abs((back["top"] + back["bottom"]) - (action["top"] + action["bottom"])) <= 2, geometry
+    assert abs(note["left"] - model["left"]) <= 1 and note["top"] >= max(field["bottom"], retry["bottom"]), geometry
+    if stacked:
+        assert retry["top"] >= field["bottom"] and abs(retry["width"] - model["width"]) <= 1, geometry
+    else:
+        assert abs(retry["top"] - model["top"]) <= 1 and retry["left"] >= model["right"], geometry
+    assert page.locator("#retry-production").evaluate("button => button.scrollWidth <= button.clientWidth")
+
+
+def deletion_entry_refresh(context, base, output, label):
+    page = context.new_page()
+    page.goto(base + FAILED + "?status=failed&q=2026")
+    documents = []
+    page.on("request", lambda request: documents.append(request.url) if request.resource_type == "document" else None)
+    choose_model(page.locator("#retry-model"), "Pro")
+    retry = page.get_by_role("button", name="重试制作")
+    (retry.press("Enter") if label == "desktop" else retry.tap())
+    toolbar = page.locator('[data-detail-region="toolbar"]')
+    trigger = toolbar.locator("#delete-issue")
+    expect(page.locator("#stage-analyze .stage-meta .status")).to_have_text("进行中")
+    expect(trigger).to_have_count(0)
+    expect(toolbar.locator("#back-to-issues")).to_be_visible()
+    expect(page.locator("#issue-heading")).to_contain_text("待当前制作")
+    toggle = page.locator("#attempt-toggle-analyze")
+    toggle.press("Enter")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    wait_for_capture_layout(page.locator(".workflow-panel"), descendants=True)
+    track_detail_frames(page, "#attempt-toggle-analyze")
+    assert page.request.get(base + "/fixture/finish-analysis").status == 204
+    expect(page.locator("#preview-draft")).to_be_visible(timeout=15000)
+    # Heading, toolbar and dialog belong to the same SSR update.
+    assert trigger.count() == 1 and page.locator("#confirm-deletion").count() == 1
+    expect(trigger).to_have_attribute("href", FAILED + "/delete?status=failed&q=2026")
+    expect(toggle).to_be_focused()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    check_detail_frames(page, output, f"{label}-deletion-entry-refresh")
+    assert not documents, documents
+
+
+def issue_deletion_cases(browser, app_python, output):
+    evidence = output / "issue-deletion"
+    evidence.mkdir()
+    impact = "将删除本期草稿、制作记录和 AI 用量。此操作无法撤销。"
+    for label, viewport, reduced in (("desktop", DESKTOP, "no-preference"),
+                                     ("390", MOBILE, "no-preference"), ("320", SMALL, "reduce")):
+        with fixture_server(app_python, output, name=f"deletion-{label}", legacy_artifacts=label == "390") as base:
+            with browser.new_context(viewport=viewport, has_touch=label != "desktop", reduced_motion=reduced,
+                                     locale="zh-CN", timezone_id="Asia/Shanghai") as context:
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(base + "/issues/2026-11-19")
+                expect(page.locator("#view-published")).to_be_visible()
+                expect(page.locator("#delete-issue")).to_be_visible()
+                page.goto(base + "/issues/2026-11-21")
+                expect(page.locator("#preview-draft")).to_be_visible()
+                expect(page.locator('[data-detail-region="toolbar"] #delete-issue')).to_be_visible()
+                listing = base + "/issues?status=failed&q=2026"
+                page.goto(listing)
+                row = page.locator('.edition-row[data-date="2026-11-20"]')
+                (row.click if label == "desktop" else row.tap)()
+                trigger = page.locator("#delete-issue")
+                expect(trigger).to_have_attribute("href", FAILED + "/delete?status=failed&q=2026")
+                check_deletion_header(page, stacked=label == "320")
+                model = page.locator("#retry-model summary")
+                model.press("Enter") if label == "desktop" else model.tap()
+                expect(page.locator("#retry-model details")).to_have_attribute("open", "")
+                wait_for_capture_layout(page.locator(".detail-top"), descendants=True)
+                check_deletion_header(page, stacked=label == "320")
+                model.press("Enter") if label == "desktop" else model.tap()
+                expect(page.locator("#retry-model details")).not_to_have_attribute("open", "")
+                dialog = page.locator("#confirm-deletion")
+                if label == "desktop":
+                    page.locator("#back-to-issues").focus()
+                    page.keyboard.press("Tab")
+                    expect(trigger).to_be_focused()
+                    page.keyboard.press("Enter")
+                else:
+                    trigger.tap()
+                cancel = dialog.get_by_role("button", name="取消")
+                expect(cancel).to_be_focused()
+                expect(dialog).to_have_accessible_name("删除 2026-11-20 期？")
+                expect(dialog.locator("#deletion-impact")).to_have_text(impact)
+                screenshot(page, evidence, f"{label}-confirmation")
+                if label == "desktop":
+                    page.keyboard.press("Escape")
+                else:
+                    cancel.tap()
+                expect(trigger).to_be_focused()
+                expect(dialog).not_to_be_visible()
+                assert page.request.get(base + FAILED + "/status").status == 200
+                screenshot(page, evidence, f"{label}-cancelled")
+                (trigger.click if label == "desktop" else trigger.tap)()
+                held = []
+                page.route("**/issues/2026-11-20/delete?*", lambda route: held.append(route), times=1)
+                confirm = dialog.get_by_role("button", name="确认删除")
+                with page.expect_request(lambda req: req.method == "POST" and "/delete?" in req.url):
+                    if label == "desktop":
+                        confirm.focus()
+                        page.keyboard.press("Enter")
+                    else:
+                        box = confirm.bounding_box()
+                        page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                expect(dialog.get_by_role("button", name="正在删除…")).to_be_disabled()
+                dialog.locator("form").evaluate("form => form.requestSubmit()")
+                screenshot(page, evidence, f"{label}-submitting")
+                assert len(held) == 1
+                response = held[0].fetch(max_redirects=0)
+                assert response.status == 303, response.text()
+                held[0].fulfill(response=response)
+                expect(page).to_have_url(listing)
+                result = page.get_by_role("status").filter(has_text="已删除 2026-11-20 期")
+                expect(result).to_be_visible()
+                if label == "390":
+                    expect(result).to_contain_text("旧版自动制作文件无法确认由本库独占，已保留。")
+                expect(row).to_have_count(0)
+                assert page.request.get(base + FAILED + "/status").status == 404
+                screenshot(page, evidence, f"{label}-success")
+                assert not errors, errors
+
+                if label == "desktop":
+                    page.goto(base + "/issues/2026-11-21")
+                    page.locator("#delete-issue").click()
+                    csrf = dialog.locator('input[name="csrf"]').input_value()
+                    # Commit a competing approval while the old confirmation remains open.
+                    approval = page.request.post(base + "/issues/2026-11-21/publish",
+                                                 form={"csrf": csrf, "version": 1}, max_redirects=0)
+                    assert approval.status == 303
+                    deadline = monotonic() + 10
+                    while True:
+                        state = page.request.get(base + "/issues/2026-11-21/status").json()
+                        if state["status"] == "published" and state["publication"]["backup_status"] == "complete":
+                            break
+                        assert monotonic() < deadline, "竞争审批未完成发布"
+                        sleep(.05)
+                    dialog.get_by_role("button", name="确认删除").click()
+                    expect(dialog.locator("[data-deletion-feedback]")).to_contain_text("期次状态已变更")
+                    assert page.request.get(base + "/issues/2026-11-21/status").status == 200
+                    screenshot(page, evidence, "desktop-conflict")
+            if label == "320":
+                with browser.new_context(viewport=SMALL, java_script_enabled=False) as context:
+                    page = context.new_page()
+                    page.goto(base + "/issues/2026-11-21")
+                    page.get_by_role("link", name="删除期次").click()
+                    expect(page.get_by_role("heading", name="删除 2026-11-21 期？")).to_be_visible()
+                    expect(page.locator("#deletion-impact")).to_have_text(impact)
+                    page.screenshot(path=evidence / "320-native-confirmation.png", animations="disabled")
+                    page.get_by_role("link", name="取消").click()
+                    expect(page.locator("#issue-title")).to_have_text("2026-11-21")
+                    page.get_by_role("link", name="删除期次").click()
+                    page.get_by_role("button", name="确认删除").click()
+                    expect(page.get_by_role("status").filter(has_text="已删除 2026-11-21 期")).to_be_visible()
+        with (fixture_server(app_python, output, stage_timer=True, name=f"deletion-refresh-{label}") as base,
+              browser.new_context(viewport=viewport, has_touch=label != "desktop", reduced_motion=reduced,
+                                  locale="zh-CN", timezone_id="Asia/Shanghai") as context):
+            deletion_entry_refresh(context, base, evidence, label)
+
+
+def published_deletion_cases(browser, app_python, output):
+    evidence = output / "published-deletion"
+    evidence.mkdir()
+    scenarios = (
+        ("archive", "2026-11-20", "将从公开简报中移除本期，并删除工作台中的本期记录。"),
+        ("latest", "2026-11-21", "将移除本期。公开首页将显示 2026-11-19 期。"),
+        ("last", "2026-11-19", "将移除最后一期。发布新一期前，公开首页将无法访问。"),
+    )
+    for device, viewport in (("desktop", DESKTOP), ("390", MOBILE), ("320", SMALL)):
+        with fixture_server(app_python, output, published_deletion=True, name=f"published-{device}") as base:
+            with browser.new_context(viewport=viewport, has_touch=device != "desktop",
+                                     reduced_motion="reduce" if device == "320" else "no-preference",
+                                     locale="zh-CN", timezone_id="Asia/Shanghai") as context:
+                page = context.new_page()
+                for kind, day, body in scenarios:
+                    detail = f"/issues/{day}"
+                    page.goto(base + detail + "?status=published&q=2026")
+                    action = page.locator("#delete-issue")
+                    (action.press("Enter") if device == "desktop" else action.tap())
+                    dialog = page.locator("#confirm-deletion")
+                    cancel = dialog.get_by_role("button", name="取消")
+                    expect(cancel).to_be_focused()
+                    expect(dialog).to_have_accessible_name(f"删除 {day} 期？")
+                    expect(dialog.locator("#deletion-impact")).to_have_text(body + "此操作无法撤销。")
+                    screenshot(page, evidence, f"{device}-{kind}")
+                    if device == "desktop":
+                        page.keyboard.press("Escape")
+                    else:
+                        cancel.tap()
+                    expect(action).to_be_focused()
+                    if device == "320" and kind == "last":
+                        with browser.new_context(viewport=viewport, java_script_enabled=False) as native:
+                            fallback = native.new_page()
+                            fallback.goto(base + detail + "?status=published&q=2026")
+                            fallback.get_by_role("link", name="删除期次").click()
+                            expect(fallback.locator("#deletion-impact")).to_have_text(body + "此操作无法撤销。")
+                            fallback.screenshot(path=evidence / "320-last-native.png", animations="disabled")
+                            fallback.get_by_role("button", name="删除并更新公开简报").click()
+                            expect(fallback.get_by_role("status").filter(has_text="公开简报已更新")).to_be_visible()
+                    else:
+                        (action.press("Enter") if device == "desktop" else action.tap())
+                        confirm = dialog.get_by_role("button", name="删除并更新公开简报")
+                        (confirm.press("Enter") if device == "desktop" else confirm.tap())
+                        expect(page).to_have_url(base + "/issues?status=published&q=2026")
+                        expect(page.get_by_role("status").filter(has_text="公开简报已更新")).to_be_visible()
+                    assert page.request.get(base + detail + "/published").status == 404
+    with (fixture_server(app_python, output, published_deletion="recovery", name="published-recovery") as base,
+          browser.new_context(viewport=DESKTOP, reduced_motion="reduce") as context):
+        page = context.new_page()
+        page.goto(base + FAILED)
+        page.locator("#delete-issue").press("Enter")
+        dialog = page.locator("#confirm-deletion")
+        dialog.get_by_role("button", name="删除并更新公开简报").press("Enter")
+        expect(dialog.locator("[data-deletion-feedback]")).to_contain_text("公开首页更新待恢复")
+        expect(dialog.get_by_role("button", name="删除并更新公开简报")).to_be_enabled()
+        screenshot(page, evidence, "desktop-recovery-feedback")
+        page.goto(base + "/issues")
+        expect(page.get_by_text("2026-11-20 期的公开首页更新待恢复。", exact=False)).to_be_visible()
+        expect(page.get_by_role("button", name="新建期次")).to_have_count(0)
+        screenshot(page, evidence, "desktop-recovery-queued")
+        assert page.request.get(base + "/fixture/release-deletion").status == 204
+        page.get_by_role("button", name="重试更新首页").click()
+        expect(page.get_by_role("status").filter(has_text="公开简报已更新")).to_be_visible()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app-python", default=sys.executable, help="安装了工作台依赖的 Python")
     parser.add_argument("--browser-executable", help="使用指定 Chrome/Chromium")
     parser.add_argument("--capture-only", action="store_true", help="运行交互检查并保存候选图")
+    parser.add_argument("--deletion-only", action="store_true", help="仅验证单期删除并保存候选图")
     args = parser.parse_args()
     var = ROOT / "var"
     var.mkdir(exist_ok=True)
@@ -2056,6 +2301,11 @@ def main():
     errors = []
     with fixture_server(args.app_python, output) as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.browser_executable, args=CHROMIUM_ARGS)
+        if args.deletion_only:
+            issue_deletion_cases(browser, args.app_python, output)
+            published_deletion_cases(browser, args.app_python, output)
+            print("单期删除浏览器检查通过。")
+            return
         metadata = {"system": platform.system(), "os_version": platform.version(), "browser": browser.version,
                     "playwright": version("playwright"), "chromium_args": CHROMIUM_ARGS}
         for device, viewport in (("desktop", DESKTOP), ("mobile", MOBILE)):
@@ -2113,6 +2363,8 @@ def main():
             with fixture_server(args.app_python, output, schedule=True, name=f"schedule-refresh-{device}") as refresh_fixture:
                 schedule_refresh_actions(browser, refresh_fixture, output, errors, device, viewport)
         assert not errors, "\n".join(errors)
+        issue_deletion_cases(browser, args.app_python, output)
+        published_deletion_cases(browser, args.app_python, output)
         if not args.capture_only:
             compare(browser, output, metadata)
     print("Playwright 交互、布局、动效与控制台检查通过。")
